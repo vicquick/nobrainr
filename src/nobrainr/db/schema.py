@@ -949,6 +949,18 @@ ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS verified_by text;
 CREATE INDEX IF NOT EXISTS idx_memory_facts_tier
     ON memory_facts (tier) WHERE tier = 1;
 
+-- 2026-12-01 (#192): write-path contradiction gate skipped because the GPU
+-- was busy (parked > contradiction_gate_park_max_s or LLM call timed out).
+-- The catch-up job judges these rows later and deletes the marker. A row
+-- here is "gate still owed", never a silent loss.
+CREATE TABLE IF NOT EXISTS contradiction_gate_pending (
+    memory_id       UUID PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    marked_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reason          TEXT NOT NULL,
+    attempts        INT NOT NULL DEFAULT 0,
+    last_attempt_at TIMESTAMPTZ
+);
+
 -- ──────────────────────────────────────────────
 -- Memory tombstones (Phase H, 2026-04-12, v6.10)
 -- ──────────────────────────────────────────────

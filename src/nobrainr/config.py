@@ -139,6 +139,17 @@ class Settings(BaseSettings):
     contradiction_gate_sim_min: float = 0.55
     contradiction_gate_sim_max: float = 0.78
     contradiction_gate_min_trust: float = 0.7
+    # 2026-12-01 (#192): on the queued write path the gate parked as a
+    # "scheduler" call behind live Gemma for up to gpu_yield_max_wait_s
+    # (1800 s) — every write took ~30 min overnight. Now the write path waits
+    # at most park_max_s for a quiet GPU; otherwise the row is marked in
+    # contradiction_gate_pending and the catch-up job judges it later.
+    # call_timeout_s bounds the LLM call itself (live load can start after
+    # the quiet check).
+    contradiction_gate_park_max_s: float = 60.0
+    contradiction_gate_call_timeout_s: float = 180.0
+    contradiction_gate_catchup_interval_hours: float = 1.0
+    contradiction_gate_catchup_batch: int = 20
 
     # 2026-07-23 — app-priority tuning. The main app's user-facing assistant
     # runs on qwen3-8b (GPU chat slot); its llama-swap TTL was raised to
@@ -159,6 +170,25 @@ class Settings(BaseSettings):
     # the GPU; nobrainr only probes it with a non-blocking LOCK_SH and never
     # takes it. Bind-mounted from a host directory. Empty disables the check.
     gpu_lease_path: str = "/gpu/gpu0.lock"
+    # LLM pause switch (2026-11-24). A host operator writes an ISO end time
+    # into this file (root-owned 0755 host dir /opt/bimavo-gpu-steuer,
+    # bind-mounted READ-ONLY at /gpu-steuer — NOT the world-writable /gpu
+    # lease dir, redteam 24.11.) to keep
+    # EVERY nobrainr chat-model call off llama-swap until then — scheduler,
+    # extraction and remote leg included, because llm_remote_url may point
+    # at the same local llama-server. Non-live calls park and resume after
+    # the end time (nothing is dropped); live calls skip their LLM step and
+    # fall back to the cheap path. Embedding/rerank are not affected.
+    # Missing/empty/expired file = no pause. A naive time is read in
+    # night_window_tz. An end time further out than llm_pause_max_h is
+    # clamped so a typo can't silence nobrainr for days. The file only counts
+    # if it is a regular file (no symlink), owned by uid 0 and not writable
+    # by group/others — anything else is "no pause" plus a warning.
+    llm_pause_path: str = "/gpu-steuer/nobrainr-llm-pause.until"
+    llm_pause_max_h: float = 12.0
+    # Spread the parked backlog after the pause instead of releasing every
+    # call in the same second.
+    llm_pause_resume_jitter_s: float = 120.0
 
     # MCP Server
     host: str = "0.0.0.0"
