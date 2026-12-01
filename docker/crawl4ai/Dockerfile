@@ -4,14 +4,30 @@
 # fixable CRITICAL in it: stale Debian packages, pillow 12.3 / PyJWT 2.10.1 /
 # certifi in site-packages, and lockfiles of an older crawl4ai in the source
 # checkout /tmp/project, which nothing reads at runtime.
-FROM unclecode/crawl4ai:0.9.5
+#
+# 2026-11-15: the patched image still showed 2 CRITICAL / 8 HIGH (running
+# upstream image: 27 / 224). Four were packages not yet in the list (brotli,
+# dnspython, filelock, soupsieve); the rest (certifi, msgpack, urllib3,
+# setuptools) are the copies pip and setuptools carry inside themselves, so
+# pip and setuptools are upgraded first. The smoke test selects with bs4,
+# because soupsieve moves a major version.
+#
+# 2026-12-01: base raised to 0.9.6 (latest upstream, 20.11.); the running
+# upstream 0.9.6 image shows 41 CRITICAL / 281 HIGH in the nightly Trivy.
+# Since this Dockerfile is the production build path (Coolify builds it on
+# every change under docker/crawl4ai), the base is pinned by digest and every
+# pip package by exact version + hash (requirements-patch.txt, versions at
+# least 72 h old on PyPI when chosen). setuptools stays on 81.x: 82+ dropped
+# pkg_resources (broke chatterbox-tts on 16.11.).
+FROM unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
 
 USER root
+COPY requirements-patch.txt /tmp/requirements-patch.txt
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* /tmp/project \
- && pip install --no-cache-dir --upgrade \
-      "pillow>=13.0.0" "pyjwt>=2.14.0" "certifi>=2026.10.19" "anyio>=4.14.2" \
-      "aiohttp>=3.14.4" "urllib3>=2.8.0" "pypdf>=6.19.0" "nltk>=3.10.3" \
- && python -c "import crawl4ai, PIL, jwt; print('crawl4ai', crawl4ai.__version__, '| pillow', PIL.__version__, '| pyjwt', jwt.__version__)"
+ && pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements-patch.txt \
+ && rm -f /tmp/requirements-patch.txt \
+ && pip check \
+ && python -c "import crawl4ai, PIL, jwt, brotli, bs4, soupsieve; print('crawl4ai', crawl4ai.__version__, '| pillow', PIL.__version__, '| pyjwt', jwt.__version__, '| soupsieve', soupsieve.__version__); print(bs4.BeautifulSoup('<p class=a>x</p>', 'html.parser').select_one('p.a').text)"
 USER appuser
