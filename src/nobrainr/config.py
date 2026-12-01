@@ -139,6 +139,17 @@ class Settings(BaseSettings):
     contradiction_gate_sim_min: float = 0.55
     contradiction_gate_sim_max: float = 0.78
     contradiction_gate_min_trust: float = 0.7
+    # 2026-12-01 (#192): on the queued write path the gate parked as a
+    # "scheduler" call behind live Gemma for up to gpu_yield_max_wait_s
+    # (1800 s) — every write took ~30 min overnight. Now the write path waits
+    # at most park_max_s for a quiet GPU; otherwise the row is marked in
+    # contradiction_gate_pending and the catch-up job judges it later.
+    # call_timeout_s bounds the LLM call itself (live load can start after
+    # the quiet check).
+    contradiction_gate_park_max_s: float = 60.0
+    contradiction_gate_call_timeout_s: float = 180.0
+    contradiction_gate_catchup_interval_hours: float = 1.0
+    contradiction_gate_catchup_batch: int = 20
 
     # 2026-07-23 — app-priority tuning. The main app's user-facing assistant
     # runs on qwen3-8b (GPU chat slot); its llama-swap TTL was raised to

@@ -34,7 +34,9 @@ starve in the queue — 2026-07-22 lesson).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 from nobrainr.config import settings
 from nobrainr.db.pool import get_pool
@@ -95,11 +97,15 @@ async def check_and_supersede(
     and supersede them immediately. Returns the superseded rows' info.
 
     Never raises — a gate failure must not block or delay the write path.
+    Never waits longer than contradiction_gate_park_max_s for a busy GPU
+    (+ contradiction_gate_call_timeout_s for the call itself): a write the
+    gate could not judge in time is marked in contradiction_gate_pending
+    and judged later by catch_up_pending() (2026-12-01, #192).
     """
     if not settings.contradiction_gate_enabled:
         return []
     try:
-        return await _run_gate(new_id, content, embedding)
+        return await _run_gate(new_id, content, embedding, bounded=True)
     except Exception:
         logger.exception("contradiction gate failed (write %s unaffected)", new_id)
         # Surface the failure where the daily digest can see it (2026-07-27:
@@ -117,10 +123,69 @@ async def check_and_supersede(
                 )
         except Exception:
             pass
+        # The gate is still owed for this write — let the catch-up job retry.
+        await _mark_pending(new_id, "error", 0)
         return []
 
 
-async def _run_gate(new_id: str, content: str, embedding: list[float]) -> list[dict]:
+async def _gpu_quiet_within(limit_s: float) -> bool:
+    """True as soon as no host GPU lease is held and no live model served a
+    request recently; False if that is still not the case after limit_s.
+
+    Same signals the scheduler park uses (llm._wait_for_live_quiet), but
+    bounded by limit_s instead of gpu_yield_max_wait_s (1800 s).
+    """
+    from nobrainr.extraction import llm as _llm
+
+    waited = 0.0
+    step = max(0.5, min(settings.gpu_yield_poll_s, 5.0))
+    while True:
+        if not _llm.gpu_lease_held() and not await _llm._live_model_active():
+            return True
+        if waited >= limit_s:
+            return False
+        nap = min(step, limit_s - waited)
+        await asyncio.sleep(nap)
+        waited += nap
+
+
+async def _mark_pending(new_id: str, reason: str, elapsed_ms: int) -> None:
+    """Record that the gate is still owed for new_id (+ one skip count)."""
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO contradiction_gate_pending (memory_id, reason)
+                VALUES ($1::uuid, $2)
+                ON CONFLICT (memory_id) DO UPDATE SET reason = EXCLUDED.reason
+                """,
+                new_id, reason,
+            )
+            await conn.execute(
+                """
+                INSERT INTO llm_chew_metrics
+                    (pipeline, items_processed, items_skipped, api_errors, elapsed_ms, notes)
+                VALUES ('contradiction-gate-skip', 0, 1, 0, $1, $2)
+                """,
+                elapsed_ms, reason,
+            )
+        logger.info("contradiction gate deferred for %s (%s)", new_id, reason)
+    except Exception:
+        logger.exception("contradiction gate: could not mark %s as pending", new_id)
+
+
+async def _run_gate(
+    new_id: str,
+    content: str,
+    embedding: list[float],
+    *,
+    bounded: bool,
+) -> list[dict]:
+    """bounded=True (write path): wait at most park_max_s for a quiet GPU and
+    call_timeout_s for the LLM, else mark pending and return []. bounded=False
+    (catch-up job): normal scheduler behaviour, the job timeout is the bound.
+    """
     import numpy as np
 
     from nobrainr.config import settings as _cfg
@@ -146,6 +211,13 @@ async def _run_gate(new_id: str, content: str, embedding: list[float]) -> list[d
               AND COALESCE(trust_score, 0) >= $6
               AND embedding IS NOT NULL
               AND 1 - (embedding::{hv} <=> $1::{hv}) BETWEEN $2 AND $3
+              -- Only notes OLDER than the one being judged (redteam #193):
+              -- the catch-up job runs hours later, when newer notes on the
+              -- same subject exist; letting the old note "supersede" them
+              -- would hide the current state. Row comparison = id tiebreak.
+              AND (created_at, id) < (
+                  SELECT m2.created_at, m2.id FROM memories m2 WHERE m2.id = $4::uuid
+              )
             ORDER BY embedding::{hv} <=> $1::{hv}
             LIMIT 3
             """,
@@ -163,19 +235,44 @@ async def _run_gate(new_id: str, content: str, embedding: list[float]) -> list[d
         f"[{i}] ({c['claim_kind']}) {(c['summary'] or '')[:100]}\n{c['content'][:450]}"
         for i, c in enumerate(candidates)
     )
-    resp = await ollama_chat(
+    call = ollama_chat(
         system=_CONTRADICTION_SYSTEM,
         user=f"NEW note:\n{content[:800]}\n\nOLD notes:\n{numbered}",
         schema=CONTRADICTION_SCHEMA,
         temperature=0.1,
-        caller_kind="scheduler",  # queued write path — yields to live GPU use
+        caller_kind="scheduler",  # yields to live GPU use
         think=False,
     )
+    if bounded:
+        t0 = time.monotonic()
+        if not await _gpu_quiet_within(settings.contradiction_gate_park_max_s):
+            call.close()
+            await _mark_pending(
+                new_id, "gpu-busy",
+                int((time.monotonic() - t0) * 1000),
+            )
+            return []
+        try:
+            resp = await asyncio.wait_for(
+                call, timeout=settings.contradiction_gate_call_timeout_s,
+            )
+        except asyncio.TimeoutError:
+            await _mark_pending(
+                new_id, "call-timeout",
+                int((time.monotonic() - t0) * 1000),
+            )
+            return []
+    else:
+        resp = await call
+    if not isinstance(resp, dict) or not isinstance(resp.get("verdicts"), list):
+        # A response without verdicts is a failed judgement, not "nothing to
+        # supersede" — raising keeps the catch-up marker (and counts it).
+        raise RuntimeError("contradiction gate: LLM response without verdicts")
 
     from nobrainr.db.queries import supersede_memory
 
     superseded: list[dict] = []
-    for v in (resp or {}).get("verdicts", []):
+    for v in resp["verdicts"]:
         if v.get("verdict") != "supersedes":
             continue
         idx = v.get("i")
@@ -196,3 +293,82 @@ async def _run_gate(new_id: str, content: str, embedding: list[float]) -> list[d
                 old["id"], new_id, (v.get("reason") or "")[:80],
             )
     return superseded
+
+
+#: rows that failed this often stay in the table (visible in the open count)
+#: but are no longer retried automatically.
+CATCHUP_MAX_ATTEMPTS = 5
+
+
+async def catch_up_pending(limit: int) -> dict:
+    """Judge writes the bounded gate deferred (contradiction_gate_pending).
+
+    Runs as a scheduler LLM job: parks behind live GPU use like any batch
+    job (bounded by the job timeout), so it does its work in quiet windows.
+    A marker is removed only after the gate actually ran (or the memory is
+    gone/superseded); a failure keeps it and counts the attempt.
+    """
+    pool = await get_pool()
+    out = {"open_before": 0, "checked": 0, "superseded": 0, "gone": 0,
+           "failed": 0, "open_after": 0}
+    async with pool.acquire() as conn:
+        out["open_before"] = await conn.fetchval(
+            "SELECT count(*) FROM contradiction_gate_pending"
+        )
+        rows = await conn.fetch(
+            """
+            SELECT p.memory_id, m.content, m.embedding, m.superseded_by
+            FROM contradiction_gate_pending p
+            LEFT JOIN memories m ON m.id = p.memory_id
+            WHERE p.attempts < $2
+            ORDER BY p.attempts, p.marked_at
+            LIMIT $1
+            """,
+            limit, CATCHUP_MAX_ATTEMPTS,
+        )
+    t0 = time.monotonic()
+    for r in rows:
+        mid = str(r["memory_id"])
+        if r["content"] is None or r["superseded_by"] is not None or r["embedding"] is None:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM contradiction_gate_pending WHERE memory_id = $1::uuid", mid,
+                )
+            out["gone"] += 1
+            continue
+        try:
+            sup = await _run_gate(mid, r["content"], r["embedding"], bounded=False)
+        except Exception:
+            logger.exception("contradiction gate catch-up failed for %s", mid)
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE contradiction_gate_pending
+                    SET attempts = attempts + 1, last_attempt_at = now()
+                    WHERE memory_id = $1::uuid
+                    """,
+                    mid,
+                )
+            out["failed"] += 1
+            continue
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM contradiction_gate_pending WHERE memory_id = $1::uuid", mid,
+            )
+        out["checked"] += 1
+        out["superseded"] += len(sup)
+    async with pool.acquire() as conn:
+        out["open_after"] = await conn.fetchval(
+            "SELECT count(*) FROM contradiction_gate_pending"
+        )
+        await conn.execute(
+            """
+            INSERT INTO llm_chew_metrics
+                (pipeline, items_processed, items_skipped, api_errors, elapsed_ms, notes)
+            VALUES ('contradiction-gate-catchup', $1, $2, $3, $4, $5)
+            """,
+            out["checked"], out["gone"], out["failed"],
+            int((time.monotonic() - t0) * 1000),
+            f"open={out['open_after']} superseded={out['superseded']}",
+        )
+    return out

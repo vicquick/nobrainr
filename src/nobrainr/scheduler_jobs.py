@@ -4137,3 +4137,10 @@ async def edge_invalidation() -> dict:
                     e["id"], status,
                 )
     return out
+
+
+async def contradiction_gate_catchup() -> dict:
+    """Judge writes the bounded write-path gate deferred (#192, 2026-12-01)."""
+    from nobrainr.extraction.contradiction import catch_up_pending
+
+    return await catch_up_pending(settings.contradiction_gate_catchup_batch)
