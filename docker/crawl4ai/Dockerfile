@@ -11,7 +11,10 @@
 # setuptools) are the copies pip and setuptools carry inside themselves, so
 # pip and setuptools are upgraded first. The smoke test selects with bs4,
 # because soupsieve moves a major version.
-FROM unclecode/crawl4ai:0.9.5
+#
+# 2026-12-01: base raised to 0.9.6 (latest upstream, 20.11.); the running
+# upstream 0.9.6 image shows 41 CRITICAL / 281 HIGH in the nightly Trivy.
+FROM unclecode/crawl4ai:0.9.6
 
 USER root
 RUN apt-get update \
