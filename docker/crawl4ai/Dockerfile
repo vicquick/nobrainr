@@ -37,5 +37,13 @@ RUN apt-get update \
  && pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements-patch.txt \
  && rm -f /tmp/requirements-patch.txt \
  && pip check \
- && python -c "import crawl4ai, PIL, jwt, brotli, bs4, soupsieve; print('crawl4ai', crawl4ai.__version__, '| pillow', PIL.__version__, '| pyjwt', jwt.__version__, '| soupsieve', soupsieve.__version__); print(bs4.BeautifulSoup('<p class=a>x</p>', 'html.parser').select_one('p.a').text)"
+ && python -c "import importlib.metadata as m, crawl4ai, PIL, jwt, brotli, bs4, soupsieve; print('crawl4ai', m.version('Crawl4AI'), '| pillow', PIL.__version__, '| pyjwt', jwt.__version__, '| soupsieve', soupsieve.__version__); print(bs4.BeautifulSoup('<p class=a>x</p>', 'html.parser').select_one('p.a').text)"
 USER appuser
+
+# Upstream's check runs `redis-cli ping > /dev/null` without the password: redis
+# answers NOAUTH and redis-cli still exits 0 (measured 01.12. in the running
+# container: rc 0), so the check only notices a redis that is completely gone.
+# This one authenticates and needs a literal PONG, then the API health endpoint
+# (measured in the running container: rc 0; wrong password or no redis: rc 1).
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD bash -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h 127.0.0.1 ping | grep -qx PONG && curl -fsS -o /dev/null http://localhost:11235/health'
