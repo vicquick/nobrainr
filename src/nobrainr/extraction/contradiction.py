@@ -211,6 +211,13 @@ async def _run_gate(
               AND COALESCE(trust_score, 0) >= $6
               AND embedding IS NOT NULL
               AND 1 - (embedding::{hv} <=> $1::{hv}) BETWEEN $2 AND $3
+              -- Only notes OLDER than the one being judged (redteam #193):
+              -- the catch-up job runs hours later, when newer notes on the
+              -- same subject exist; letting the old note "supersede" them
+              -- would hide the current state. Row comparison = id tiebreak.
+              AND (created_at, id) < (
+                  SELECT m2.created_at, m2.id FROM memories m2 WHERE m2.id = $4::uuid
+              )
             ORDER BY embedding::{hv} <=> $1::{hv}
             LIMIT 3
             """,

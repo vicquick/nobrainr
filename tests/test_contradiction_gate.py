@@ -302,3 +302,40 @@ async def test_catchup_query_skips_exhausted_rows():
     args = conn.fetch.await_args_list[0].args
     assert "attempts < $2" in args[0]
     assert args[1:] == (7, contradiction.CATCHUP_MAX_ATTEMPTS)
+
+
+async def test_catchup_never_supersedes_a_newer_note():
+    """redteam #193: catch-up runs hours later. A NEWER note B contradicting
+    the deferred note A must not be superseded by A. The candidate query has
+    to be bounded to notes older than the one being judged."""
+    newer_b = {**OLD, "id": "22222222-aaaa-bbbb-cccc-000000000002",
+               "summary": "corrected: LLM is gemma-4", "content": "Berichtigung: gemma-4"}
+
+    conn = AsyncMock()
+
+    async def fetch(sql, *args):
+        if "FROM contradiction_gate_pending" in sql:
+            return [PENDING]
+        # Emulate the DB: B is newer than A, so a time-bounded candidate
+        # query returns nothing; an unbounded one returns B.
+        bounded = "created_at" in sql and "SELECT m2.created_at" in sql
+        return [] if bounded else [newer_b]
+
+    conn.fetch = AsyncMock(side_effect=fetch)
+    conn.fetchval = AsyncMock(side_effect=[1, 0])
+    conn.execute = AsyncMock()
+    pool = MagicMock()
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=conn)
+    cm.__aexit__ = AsyncMock(return_value=False)
+    pool.acquire = MagicMock(return_value=cm)
+    resp = {"verdicts": [{"i": 0, "verdict": "supersedes", "reason": "old wins?"}]}
+    sup = AsyncMock(return_value=True)
+    with (
+        patch.object(contradiction, "get_pool", AsyncMock(return_value=pool)),
+        patch.object(contradiction, "ollama_chat", AsyncMock(return_value=resp)),
+        patch("nobrainr.db.queries.supersede_memory", sup),
+    ):
+        out = await contradiction.catch_up_pending(10)
+    sup.assert_not_awaited()
+    assert out["superseded"] == 0 and out["checked"] == 1
