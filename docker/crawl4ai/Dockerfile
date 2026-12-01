@@ -19,6 +19,12 @@
 # pip package by exact version + hash (requirements-patch.txt, versions at
 # least 72 h old on PyPI when chosen). setuptools stays on 81.x: 82+ dropped
 # pkg_resources (broke chatterbox-tts on 16.11.).
+#
+# apt-get upgrade lifts redis-server (8.10 → 8.12); its postinst hands
+# /var/lib/redis and /var/log/redis back to redis:redis, but supervisord runs
+# redis as appuser here (upstream chowns them to appuser) → "FATAL CONFIG FILE
+# ERROR ... Permission denied", redis gave up (first Coolify build, 01.12.).
+# So ownership is restored after the upgrade and checked in the build.
 FROM unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
 
 USER root
@@ -26,6 +32,8 @@ COPY requirements-patch.txt /tmp/requirements-patch.txt
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* /tmp/project \
+ && chown -R appuser:appuser /var/lib/redis /var/log/redis \
+ && test "$(stat -c %U /var/lib/redis)" = appuser \
  && pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements-patch.txt \
  && rm -f /tmp/requirements-patch.txt \
  && pip check \
