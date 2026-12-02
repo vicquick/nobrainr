@@ -766,42 +766,60 @@ class Scheduler:
                         # local batch window the write goes remote and never
                         # touches the chat slot, yet the park held every
                         # write up to 30 min after any live qwen3-8b use.
+                        #
+                        # Park ONCE (2026-12-02): after this pre-park the
+                        # row's calls must not park again inside the 600 s
+                        # budget — under sustained live use (nightly eval)
+                        # the in-call park ate the whole budget and every
+                        # row timed out. _live_park_done is copied into the
+                        # wait_for task's context, so it covers every LLM
+                        # call of this row and nothing else.
+                        park_token = None
                         try:
                             from nobrainr.extraction.llm import (
-                                _split_prefers_remote, _wait_for_live_quiet,
+                                _live_park_done, _split_prefers_remote,
+                                _wait_for_live_quiet,
                             )
                             if not (
                                 settings.llm_remote_mode == "split"
                                 and _split_prefers_remote("scheduler")
                             ):
-                                await _wait_for_live_quiet("scheduler")
+                                await _wait_for_live_quiet(
+                                    "scheduler",
+                                    max_wait_s=settings.write_queue_park_max_s,
+                                )
+                            park_token = _live_park_done.set(True)
                         except Exception:
                             # Best-effort: a broken metrics endpoint must never
                             # block the queue; the in-call park remains as backup.
                             pass
-                        result = await asyncio.wait_for(
-                            store_memory_with_extraction(
-                                content=row["content"],
-                                summary=row["summary"],
-                                tags=row["tags"],
-                                category=row["category"],
-                                source_type=row["source_type"] or "manual",
-                                source_machine=row["source_machine"],
-                                source_ref=row["source_ref"],
-                                confidence=row["confidence"] if row["confidence"] is not None else 1.0,
-                                metadata=row["metadata"],
-                                skip_dedup=bool(row["skip_dedup"]),
-                                contextual_prefix=row["contextual_prefix"],
-                                # Preserve the original event time: when the
-                                # agent enqueued this row (not when we got
-                                # around to processing it). Otherwise a
-                                # memory about Saturday's audit looks like
-                                # it happened today because the queue was
-                                # backlogged. See 2026-04-20 timeline bug.
-                                event_ts=row["enqueued_at"],
-                            ),
-                            timeout=MEMORY_WRITE_WORKER_ROW_TIMEOUT,
-                        )
+                        try:
+                            result = await asyncio.wait_for(
+                                store_memory_with_extraction(
+                                    content=row["content"],
+                                    summary=row["summary"],
+                                    tags=row["tags"],
+                                    category=row["category"],
+                                    source_type=row["source_type"] or "manual",
+                                    source_machine=row["source_machine"],
+                                    source_ref=row["source_ref"],
+                                    confidence=row["confidence"] if row["confidence"] is not None else 1.0,
+                                    metadata=row["metadata"],
+                                    skip_dedup=bool(row["skip_dedup"]),
+                                    contextual_prefix=row["contextual_prefix"],
+                                    # Preserve the original event time: when the
+                                    # agent enqueued this row (not when we got
+                                    # around to processing it). Otherwise a
+                                    # memory about Saturday's audit looks like
+                                    # it happened today because the queue was
+                                    # backlogged. See 2026-04-20 timeline bug.
+                                    event_ts=row["enqueued_at"],
+                                ),
+                                timeout=MEMORY_WRITE_WORKER_ROW_TIMEOUT,
+                            )
+                        finally:
+                            if park_token is not None:
+                                _live_park_done.reset(park_token)
                         memory_id = (
                             result.get("id")
                             or result.get("updated_id")

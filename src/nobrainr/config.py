@@ -165,6 +165,10 @@ class Settings(BaseSettings):
     gpu_yield_recent_s: float = 1500.0
     gpu_yield_max_wait_s: float = 1800.0
     gpu_yield_poll_s: float = 15.0
+    # 2026-12-02: bound for the memory_write_worker's single pre-park before
+    # a queued write. None → gpu_yield_max_wait_s (unchanged priority). After
+    # this park the write runs without parking again inside its row budget.
+    write_queue_park_max_s: float | None = None
     # Host-wide GPU lease, taken by other GPU users on the host (renders, benches).
     # Render/FLUX jobs hold an exclusive flock on this file while they own
     # the GPU; nobrainr only probes it with a non-blocking LOCK_SH and never

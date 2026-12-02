@@ -40,6 +40,7 @@ Why the defaults below look the way they do:
 
 import asyncio
 import collections as _collections
+import contextvars
 import datetime as _dt
 import fcntl
 import json
@@ -83,6 +84,15 @@ logger = logging.getLogger("nobrainr")
 _last_live_call_ts: float = 0.0
 _LIVE_COOLDOWN_S: float = 5.0
 _LIVE_COOLDOWN_POLL_S: float = 0.5
+
+# 2026-12-02: set by the memory_write_worker after its one bounded pre-park.
+# Calls inside the row's timeout budget must not park a second time — under
+# sustained live Gemma use (nightly assistant eval) that in-call park ran
+# inside the 600 s row budget and every queued write died as
+# "worker row timeout" (queue stalled 03:58 → 06:5x on 2026-12-02).
+_live_park_done: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "nobrainr_live_park_done", default=False,
+)
 
 # Scheduler-in-flight gauge (2026-05-01).
 # Architectural commitment: live retrieval NEVER queues at llama-server.
@@ -584,10 +594,18 @@ async def _wait_for_gpu_lease() -> None:
         await asyncio.sleep(settings.gpu_yield_poll_s)
 
 
-async def _wait_for_live_quiet(caller_kind: str) -> None:
-    """If this is a scheduler call and a live call fired recently, yield."""
-    if caller_kind != "scheduler":
+async def _wait_for_live_quiet(
+    caller_kind: str, max_wait_s: float | None = None,
+) -> None:
+    """If this is a scheduler call and a live call fired recently, yield.
+
+    ``max_wait_s`` bounds the GPU-yield park (default
+    ``settings.gpu_yield_max_wait_s``). No-op when the caller already parked
+    once for this unit of work (``_live_park_done``).
+    """
+    if caller_kind != "scheduler" or _live_park_done.get():
         return
+    limit = settings.gpu_yield_max_wait_s if max_wait_s is None else max_wait_s
     while True:
         remaining = _LIVE_COOLDOWN_S - (time.monotonic() - _last_live_call_ts)
         if remaining <= 0:
@@ -597,7 +615,7 @@ async def _wait_for_live_quiet(caller_kind: str) -> None:
     # recently. The park clears recent_s after the last live request;
     # max_wait bounds it under sustained live load.
     waited = 0.0
-    while waited < settings.gpu_yield_max_wait_s and await _live_model_active():
+    while waited < limit and await _live_model_active():
         if waited == 0.0:
             logger.info(
                 "scheduler LLM call parked: live model %s active on GPU chat slot",
