@@ -665,9 +665,101 @@ async def test_worker_parks_when_write_runs_locally():
     from nobrainr.scheduler import Scheduler
 
     park = await _run_one_row(Scheduler(), remote_mode="split", prefers_remote=False)
-    park.assert_awaited_once_with("scheduler")
+    park.assert_awaited_once_with("scheduler", max_wait_s=None)
     park = await _run_one_row(Scheduler(), remote_mode="fallback", prefers_remote=True)
-    park.assert_awaited_once_with("scheduler")
+    park.assert_awaited_once_with("scheduler", max_wait_s=None)
+
+
+# ──────────────────────────────────────────────
+# Park once per row (2026-12-02): no second park inside the row budget
+# ──────────────────────────────────────────────
+
+
+async def test_worker_marks_row_as_parked_for_its_calls_only():
+    """The row's LLM calls see _live_park_done=True; afterwards it is reset."""
+    from nobrainr.extraction import llm
+    from nobrainr.scheduler import Scheduler
+
+    seen: list[bool] = []
+
+    async def _store(**kwargs):
+        seen.append(llm._live_park_done.get())
+        return {"status": "stored", "id": "m"}
+
+    scheduler = Scheduler()
+    scheduler._write_queue_running = True
+
+    async def _stop(*args, **kwargs):
+        scheduler._write_queue_running = False
+        return False
+
+    with (
+        patch("nobrainr.db.write_queue.claim_next_pending",
+              AsyncMock(side_effect=[_worker_row(), None])),
+        patch("nobrainr.db.write_queue.mark_done", AsyncMock()),
+        patch("nobrainr.db.write_queue.mark_failed", AsyncMock()),
+        patch("nobrainr.db.write_queue.wait_for_pending", AsyncMock(side_effect=_stop)),
+        patch("nobrainr.db.write_queue.reset_stale_processing", AsyncMock(return_value=0)),
+        patch("nobrainr.services.memory.store_memory_with_extraction", _store),
+        patch("nobrainr.extraction.llm._wait_for_live_quiet", AsyncMock()),
+        patch("nobrainr.scheduler.settings.llm_remote_mode", "fallback"),
+    ):
+        await asyncio.wait_for(scheduler._memory_write_worker(), timeout=5.0)
+
+    assert seen == [True]
+    assert llm._live_park_done.get() is False
+
+
+async def test_worker_passes_write_queue_park_bound():
+    from nobrainr.scheduler import Scheduler
+
+    with patch("nobrainr.scheduler.settings.write_queue_park_max_s", 60.0):
+        park = await _run_one_row(Scheduler(), remote_mode="fallback", prefers_remote=True)
+    park.assert_awaited_once_with("scheduler", max_wait_s=60.0)
+
+
+async def test_live_quiet_is_noop_once_parked_even_under_sustained_live_use():
+    """Red probe: without the flag this would park for gpu_yield_max_wait_s."""
+    from nobrainr.extraction import llm
+
+    token = llm._live_park_done.set(True)
+    try:
+        with (
+            patch("nobrainr.extraction.llm._live_model_active", AsyncMock(return_value=True)),
+            patch("nobrainr.extraction.llm.settings.gpu_yield_max_wait_s", 3600.0),
+            patch("nobrainr.extraction.llm.settings.gpu_yield_poll_s", 0.01),
+            patch("nobrainr.extraction.llm._last_live_call_ts", 0.0),
+        ):
+            await asyncio.wait_for(llm._wait_for_live_quiet("scheduler"), timeout=1.0)
+    finally:
+        llm._live_park_done.reset(token)
+
+
+async def test_live_quiet_without_flag_still_parks_under_live_use():
+    from nobrainr.extraction import llm
+
+    with (
+        patch("nobrainr.extraction.llm._live_model_active", AsyncMock(return_value=True)),
+        patch("nobrainr.extraction.llm.settings.gpu_yield_max_wait_s", 3600.0),
+        patch("nobrainr.extraction.llm.settings.gpu_yield_poll_s", 0.01),
+        patch("nobrainr.extraction.llm._last_live_call_ts", 0.0),
+    ):
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(llm._wait_for_live_quiet("scheduler"), timeout=0.3)
+
+
+async def test_live_quiet_max_wait_bounds_the_park():
+    from nobrainr.extraction import llm
+
+    with (
+        patch("nobrainr.extraction.llm._live_model_active", AsyncMock(return_value=True)),
+        patch("nobrainr.extraction.llm.settings.gpu_yield_max_wait_s", 3600.0),
+        patch("nobrainr.extraction.llm.settings.gpu_yield_poll_s", 0.01),
+        patch("nobrainr.extraction.llm._last_live_call_ts", 0.0),
+    ):
+        await asyncio.wait_for(
+            llm._wait_for_live_quiet("scheduler", max_wait_s=0.05), timeout=1.0,
+        )
 
 
 async def test_reaper_excludes_inflight_row():
@@ -742,3 +834,67 @@ async def test_supervisor_leaves_healthy_worker_alone():
     assert scheduler._write_worker_task is busy
     assert not busy.cancelled()
     busy.cancel()
+
+
+async def test_background_extraction_does_not_inherit_park_flag():
+    """redteam #196 Fund 1: the fire-and-forget extraction scheduled by the
+    real store path must NOT see the worker's park flag (it outlives the row
+    and must park for live GPU use itself)."""
+    from nobrainr.extraction import llm
+    from nobrainr.services import memory as mem
+
+    seen: list[bool] = []
+
+    async def _process(memory_id, content, tags):
+        seen.append(llm._live_park_done.get())
+
+    token = llm._live_park_done.set(True)
+    try:
+        with (
+            patch("nobrainr.services.memory.settings.extraction_enabled", True),
+            patch("nobrainr.services.memory.embed_text", AsyncMock(return_value=[0.0] * 8)),
+            patch("nobrainr.db.queries.store_memory",
+                  AsyncMock(return_value={"id": "00000000-0000-0000-0000-000000000001"})),
+            patch("nobrainr.extraction.pipeline.process_memory", _process),
+        ):
+            before = asyncio.all_tasks()
+            out = await mem.store_memory_with_extraction(
+                content="park flag probe", skip_dedup=True,
+            )
+            new = [t for t in asyncio.all_tasks() - before if t is not asyncio.current_task()]
+            assert new, "extraction task was not scheduled"
+            await asyncio.wait_for(asyncio.gather(*new), timeout=5.0)
+            # the caller's own context keeps the flag
+            assert llm._live_park_done.get() is True
+    finally:
+        llm._live_park_done.reset(token)
+
+    assert out["status"] == "stored"
+    assert seen == [False]
+
+
+async def test_park_flag_keeps_live_cooldown():
+    """redteam #196 Fund 2: the flag skips only the GPU-yield park, not the
+    short live-call cooldown that gives live MCP calls priority."""
+    import time as _time
+
+    from nobrainr.extraction import llm
+
+    active = AsyncMock(return_value=True)
+    token = llm._live_park_done.set(True)
+    try:
+        with (
+            patch("nobrainr.extraction.llm._LIVE_COOLDOWN_S", 0.3),
+            patch("nobrainr.extraction.llm._LIVE_COOLDOWN_POLL_S", 0.01),
+            patch("nobrainr.extraction.llm._last_live_call_ts", _time.monotonic()),
+            patch("nobrainr.extraction.llm._live_model_active", active),
+            patch("nobrainr.extraction.llm.settings.gpu_yield_max_wait_s", 3600.0),
+        ):
+            t0 = _time.monotonic()
+            await asyncio.wait_for(llm._wait_for_live_quiet("scheduler"), timeout=2.0)
+            waited = _time.monotonic() - t0
+    finally:
+        llm._live_park_done.reset(token)
+
+    assert waited >= 0.2
+    active.assert_not_awaited()
