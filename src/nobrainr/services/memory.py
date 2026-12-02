@@ -8,6 +8,7 @@ Provides store_memory_with_extraction() which handles:
 """
 
 import asyncio
+import contextvars
 import logging
 import re
 from datetime import datetime  # noqa: F401 — type-hint annotation only
@@ -538,6 +539,15 @@ def _schedule_extraction(memory_id: str, content: str, tags: list[str] | None) -
             await asyncio.sleep(1)  # Brief cooldown between extractions
 
     try:
-        asyncio.create_task(_run())
+        # 2026-12-02 (#196, redteam): this fire-and-forget task outlives the
+        # write-queue row that scheduled it. create_task copies the caller's
+        # context, so the worker's "already parked" flag would leak into the
+        # background extraction and let it skip the live-GPU park. Start it
+        # in a copy with the flag cleared; all other context vars are kept.
+        from nobrainr.extraction.llm import _live_park_done
+
+        ctx = contextvars.copy_context()
+        ctx.run(_live_park_done.set, False)
+        asyncio.create_task(_run(), context=ctx)
     except Exception:
         logger.exception("Failed to start extraction task for %s", memory_id)

@@ -600,10 +600,12 @@ async def _wait_for_live_quiet(
     """If this is a scheduler call and a live call fired recently, yield.
 
     ``max_wait_s`` bounds the GPU-yield park (default
-    ``settings.gpu_yield_max_wait_s``). No-op when the caller already parked
-    once for this unit of work (``_live_park_done``).
+    ``settings.gpu_yield_max_wait_s``). When the caller already parked once
+    for this unit of work (``_live_park_done``) only the GPU-yield park is
+    skipped; the short live-call cooldown below still applies, so live MCP
+    calls keep their priority.
     """
-    if caller_kind != "scheduler" or _live_park_done.get():
+    if caller_kind != "scheduler":
         return
     limit = settings.gpu_yield_max_wait_s if max_wait_s is None else max_wait_s
     while True:
@@ -614,6 +616,8 @@ async def _wait_for_live_quiet(
     # GPU yield: park while a live-preferred model served requests
     # recently. The park clears recent_s after the last live request;
     # max_wait bounds it under sustained live load.
+    if _live_park_done.get():
+        return
     waited = 0.0
     while waited < limit and await _live_model_active():
         if waited == 0.0:
