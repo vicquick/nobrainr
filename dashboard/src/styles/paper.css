@@ -59,8 +59,8 @@ html[data-theme="paper"] {
   --pp-track:  0.2em;     /* mono label tracking */
 }
 
-/* Page: paper + grain. The grain is a fixed SVG turbulence tile laid
-   over everything with multiply, so cards and panels get it too. */
+/* Page: paper + grain. The grain is a fixed noise tile (public/grain.png) laid
+   over everything, so cards and panels get it too. */
 html[data-theme="paper"] .folio-app {
   background: #eaeae8 !important;
   color: var(--cp-ink);
@@ -73,34 +73,34 @@ html[data-theme="paper"] .folio-app::after {
   inset: 0;
   z-index: 3000;
   pointer-events: none;
-  opacity: 0.22;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.55;
+  background: url('/grain.png') repeat;
+  background-size: 128px 128px;
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-theme="paper"] .folio-app::after { display: none; }
 }
 
 /* Type: no italics, no small caps; headings bold and tight. */
-html[data-theme="paper"] .folio-app *:not(em):not(i):not(.mdi):not(.v-icon) {
+html[data-theme="paper"] body *:not(em):not(i):not(.mdi):not(.v-icon) {
   font-style: normal;
   font-variant: normal;
 }
-html[data-theme="paper"] .folio-app :is(h1, h2, h3) {
+html[data-theme="paper"] body :is(h1, h2, h3) {
   font-family: var(--cp-font-body);
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.02;
   color: var(--cp-ink-solid);
 }
-html[data-theme="paper"] .folio-app :is(h4, h5, h6) {
+html[data-theme="paper"] body :is(h4, h5, h6) {
   font-family: var(--cp-font-body);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 /* Eyebrows / kickers / small labels -> mono, uppercase, wide tracking */
-html[data-theme="paper"] .folio-app :is(
+html[data-theme="paper"] body :is(
   [class*="eyebrow"], [class*="kicker"], [class*="overline"],
   .stat-label, .folio-link, .drawer-stats-eyebrow
 ) {
@@ -209,7 +209,16 @@ html[data-theme="paper"] .app-bar-folio .brand-no {
   font-weight: 400;
   letter-spacing: 0;
 }
-html[data-theme="paper"] .app-bar-folio .folio-link { color: var(--cp-ink-mute); }
+html[data-theme="paper"] .app-bar-folio .folio-link {
+  color: var(--cp-ink-mute);
+  font-size: 10px !important;
+  letter-spacing: 0.13em !important;
+  padding-inline: 0.5em;
+}
+html[data-theme="paper"] .app-bar-folio .stat-label { font-size: 9px !important; letter-spacing: 0.1em !important; }
+@media (max-width: 1500px) {
+  html[data-theme="paper"] .app-bar-folio .folio-stats { display: none; }
+}
 html[data-theme="paper"] .app-bar-folio .folio-link.active,
 html[data-theme="paper"] .app-bar-folio .folio-link:hover { color: var(--cp-ink-solid); }
 html[data-theme="paper"] .app-bar-folio .stat-num {
@@ -224,4 +233,34 @@ html[data-theme="paper"] .app-bar-folio :is(.panel-toggle, .chat-toggle) {
   color: var(--cp-ink);
   width: 36px;
   height: 36px;
+}
+
+/* ── Canvas views stay codex-dark inside the paper shell ──────────
+   Graph (sigma), Constellarium (cosmos.gl) and Galaxy (three) pick
+   node, edge and label colours in TypeScript for a dark ground; on
+   paper their labels vanish. Until those palettes are themed, the
+   three views keep the codex channels locally (an island). */
+html[data-theme="paper"] .codex-island {
+  --cp-gold-rgb:         200, 169, 110;
+  --cp-gold-bright-rgb:  226, 201, 138;
+  --cp-ink-rgb:          238, 224, 196;
+  --cp-paper-rgb:        20, 17, 10;
+  --cp-paper-deep-rgb:   14, 11, 6;
+  --cp-paper-raised-rgb: 28, 24, 16;
+  --cp-ink-solid:        #eee0c4;
+  --cp-paper-raised:     #1c1810;
+  --cp-gold:        #c8a96e;
+  --cp-gold-bright: #e2c98a;
+  --cp-gold-soft:   rgba(200, 169, 110, 0.45);
+  --cp-gold-faint:  rgba(200, 169, 110, 0.18);
+  --cp-gold-trace:  rgba(200, 169, 110, 0.06);
+  --cp-ink:         rgba(238, 224, 196, 0.94);
+  --cp-ink-mute:    rgba(238, 224, 196, 0.55);
+  --cp-ink-faint:   rgba(238, 224, 196, 0.30);
+  --cp-paper:       #14110a;
+  --cp-paper-deep:  #0e0b06;
+  --cp-rule:        rgba(200, 169, 110, 0.16);
+  background: #12100b !important;
+  color: rgba(238, 224, 196, 0.94);
+  color-scheme: dark;
 }

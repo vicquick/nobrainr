@@ -178,7 +178,7 @@ interface Detail {
 }
 
 const MAX_NODES = 220
-const LABELS_ALWAYS = 42
+const LABELS_ALWAYS = 30
 
 const route = useRoute()
 const router = useRouter()
@@ -402,7 +402,7 @@ function paint() {
   const c = new T.Color()
   for (let i = 0; i < nodes.value.length; i++) {
     let t = tone[i]
-    if (focus >= 0 && i !== focus && !nb?.has(i)) t = 0.9
+    if (focus >= 0 && i !== focus && !nb?.has(i)) t = 0.72
     if (i === focus) t = 0
     c.setRGB(ink[0] + (paper[0] - ink[0]) * t, ink[1] + (paper[1] - ink[1]) * t, ink[2] + (paper[2] - ink[2]) * t)
     spheres.setColorAt(i, c)
@@ -425,16 +425,27 @@ function focusIndex(i: number) {
   })
   edgeLines.geometry.setAttribute('position', new T.BufferAttribute(lp, 3))
   edgeLines.geometry.computeBoundingSphere()
+  // unrelated spheres shrink to specks while a node is in focus; at full size
+  // their near-paper tone would occlude the darker neighbours behind them
+  const nbSet = i >= 0 ? neighbours.value.get(i) : null
+  const m = new T.Matrix4()
+  for (let j = 0; j < nodes.value.length; j++) {
+    const r = i >= 0 && j !== i && !nbSet?.has(j) ? radii[j] * 0.28 : radii[j]
+    m.makeScale(r, r, r).setPosition(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2])
+    spheres.setMatrixAt(j, m)
+  }
+  spheres.instanceMatrix.needsUpdate = true
+  spheres.computeBoundingSphere()
   sparks.geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(sparkEdges.length * 3 * 3), 3))
   ring.visible = i >= 0
   if (i >= 0) {
     ring.position.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
     ring.scale.setScalar(radii[i] * 1.35)
     camGoal.target = new T.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
-    camGoal.dist = 260
+    camGoal.dist = 340
   } else {
     camGoal.target = new T.Vector3(0, 0, 0)
-    camGoal.dist = 520
+    camGoal.dist = 760
   }
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) jumpCamera()
   paint()
@@ -456,9 +467,9 @@ async function initScene() {
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
   renderer.setClearColor(0x000000, 0)
   scene = new T.Scene()
-  scene.fog = new T.Fog(0xeaeae8, 380, 1100)
+  scene.fog = new T.Fog(0xeaeae8, 420, 1500)
   camera = new T.PerspectiveCamera(42, 1, 1, 4000)
-  camera.position.set(0, 40, 560)
+  camera.position.set(0, 40, 760)
   controls = new OrbitControls(camera, canvas)
   controls.enableDamping = true
   controls.dampingFactor = 0.08
@@ -577,19 +588,33 @@ function updateLabels() {
   const w = el.clientWidth, h = el.clientHeight
   const nb = focus >= 0 ? neighbours.value.get(focus) : null
   const out: Label[] = []
+  const boxes: Array<[number, number, number, number]> = []
   const camDist = camera.position.distanceTo(controls.target)
+  // priority order: focus, hover, then reading order (most connected first)
+  const order: number[] = []
+  if (focus >= 0) order.push(focus)
+  if (hoverIndex.value >= 0 && hoverIndex.value !== focus) order.push(hoverIndex.value)
   for (let i = 0; i < nodes.value.length; i++) {
-    const wanted = i === focus || i === hoverIndex.value || (nb ? nb.has(i) : i < LABELS_ALWAYS)
-    if (!wanted) continue
+    if (i === focus || i === hoverIndex.value) continue
+    if (nb ? nb.has(i) : i < LABELS_ALWAYS) order.push(i)
+  }
+  for (const i of order) {
     tmp.v.set(pos[i * 3], pos[i * 3 + 1] + radii[i] * 1.25, pos[i * 3 + 2]).project(camera)
     if (tmp.v.z > 1 || tmp.v.x < -1.1 || tmp.v.x > 1.1 || tmp.v.y < -1.1 || tmp.v.y > 1.1) continue
     const depth = camera.position.distanceTo(tmp.v.clone().set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]))
     const near = Math.max(0, Math.min(1, 1 - (depth - camDist * 0.6) / (camDist * 1.2)))
     const strong = i === focus || i === hoverIndex.value
+    const x = Math.round((tmp.v.x * 0.5 + 0.5) * w)
+    const y = Math.round((-tmp.v.y * 0.5 + 0.5) * h)
+    // skip a label that would overlap one already placed (mono ≈ 7.4 px per char at 10 px + tracking)
+    const half = (nodes.value[i].name.length * (strong ? 9 : 7.4)) / 2 + 4
+    const box: [number, number, number, number] = [x - half, y - 16, x + half, y]
+    if (!strong && boxes.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue
+    boxes.push(box)
     out.push({
       i,
-      x: Math.round((tmp.v.x * 0.5 + 0.5) * w),
-      y: Math.round((-tmp.v.y * 0.5 + 0.5) * h),
+      x,
+      y,
       o: strong ? 1 : 0.18 + near * 0.6,
       text: nodes.value[i].name,
       strong,
@@ -627,7 +652,7 @@ async function load() {
     pos = layout3d(n, l, deg).pos
     radii = new Float32Array(deg.map(d => 3 + 11 * Math.pow(d / maxDeg, 1.6)))
     // rank tone: hubs nearly ink, the tail a soft grey
-    tone = new Float32Array(nodes.value.map((_, i) => 0.08 + 0.6 * Math.pow(i / Math.max(1, n - 1), 0.8)))
+    tone = new Float32Array(nodes.value.map((_, i) => 0.04 + 0.62 * Math.pow(i / Math.max(1, n - 1), 0.7)))
     loaded.value = true
     await nextTick()
     await initScene()
@@ -799,7 +824,12 @@ onBeforeUnmount(() => {
 .lx-muted { color: var(--cp-ink-mute); }
 
 .lx-section { border-top: 1px solid var(--cp-rule); padding-top: 18px; margin-top: 4px; margin-bottom: 26px; }
-.lx-sec-title { display: flex; justify-content: space-between; color: var(--cp-ink-mute); margin: 0 0 14px; font-size: 10px !important; }
+.lx-sec-title {
+  display: flex; justify-content: space-between;
+  color: var(--cp-ink-mute); margin: 0 0 14px;
+  font-family: var(--cp-font-mono) !important; font-weight: 400 !important;
+  font-size: 10px !important; letter-spacing: 0.2em !important; text-transform: uppercase; line-height: 1.4;
+}
 .lx-total { color: var(--cp-ink-faint); }
 .lx-body { font-size: 15.5px; line-height: 1.62; margin: 0; }
 .lx-inline {

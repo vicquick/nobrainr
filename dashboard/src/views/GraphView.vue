@@ -1,5 +1,5 @@
 <template>
-  <v-container fluid class="fill-height pa-0 d-flex flex-column">
+  <v-container fluid class="fill-height pa-0 d-flex flex-column graph-view codex-island">
     <!-- Toolbar — zoom/fit/refresh moved to floating cluster -->
     <div class="d-flex align-center ga-2 px-3 py-1 toolbar">
       <v-btn-toggle v-model="viewMode" mandatory density="compact" variant="outlined" class="view-toggle mr-2">
@@ -434,7 +434,7 @@ function drawLabelWithBg(
   const font = settings.labelFont
   const weight = settings.labelWeight
   const color = data.labelColor || 'rgba(255, 255, 255, 0.88)'
-  const bgColor = data.labelBgColor || 'rgba(10, 10, 14, 0.75)'
+  const bgColor = data.labelBgColor || 'rgba(var(--cp-paper-deep-rgb), 0.75)'
 
   context.font = `${weight} ${size}px ${font}`
   const textWidth = context.measureText(data.label).width
@@ -750,7 +750,7 @@ function initSigma() {
           res.zIndex = 1
           res.forceLabel = true
           res.labelColor = 'rgba(255, 255, 255, 0.92)'
-          res.labelBgColor = 'rgba(10, 10, 14, 0.82)'
+          res.labelBgColor = 'rgba(var(--cp-paper-deep-rgb), 0.82)'
         } else {
           // Unrelated nodes vanish entirely — the focused subgraph gets
           // the whole stage (and the renderer skips thousands of quads).
@@ -770,7 +770,7 @@ function initSigma() {
           res.zIndex = 1
           res.forceLabel = true
           res.labelColor = 'rgba(255, 255, 255, 0.92)'
-          res.labelBgColor = 'rgba(10, 10, 14, 0.82)'
+          res.labelBgColor = 'rgba(var(--cp-paper-deep-rgb), 0.82)'
         } else {
           res.hidden = true
         }
@@ -784,7 +784,7 @@ function initSigma() {
           res.forceLabel = true
           res.labelColor = 'rgba(255, 255, 255, 0.9)'
         } else {
-          res.color = 'rgba(72, 65, 52, 0.15)'
+          res.color = 'rgba(var(--cp-ink-rgb), 0.15)'
           res.size = 1.5
           res.label = ''
         }
@@ -1012,7 +1012,7 @@ function initCommunitySigma() {
           res.forceLabel = true
           res.labelColor = 'rgba(255, 255, 255, 0.92)'
         } else {
-          res.color = 'rgba(72, 65, 52, 0.30)'
+          res.color = 'rgba(var(--cp-ink-rgb), 0.30)'
           res.label = ''
         }
       }
@@ -1021,7 +1021,7 @@ function initCommunitySigma() {
           res.forceLabel = true
           res.zIndex = 1
         } else {
-          res.color = 'rgba(72, 65, 52, 0.15)'
+          res.color = 'rgba(var(--cp-ink-rgb), 0.15)'
           res.size = 3
           res.label = ''
         }
@@ -1347,7 +1347,6 @@ onUnmounted(() => {
 <style scoped>
 .graph-area {
   --panel-width: 420px;
-  --cp-gold: var(--cp-gold);
   --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
   --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
   --cp-ink: rgba(var(--cp-ink-rgb), 0.94);

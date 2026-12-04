@@ -222,7 +222,7 @@
                   <div class="cp-origin-header mb-3">
                     <div class="d-flex align-center ga-2 mb-1">
                       <v-icon icon="mdi-chat-processing-outline" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption font-weight-medium" style="color: rgba(230,210,180,0.85);">{{ origin.conversation.title }}</span>
+                      <span class="text-caption font-weight-medium" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.conversation.title }}</span>
                     </div>
                     <div class="d-flex ga-3 text-caption" style="color: var(--cp-muted);">
                       <span v-if="origin.conversation.model">{{ origin.conversation.model }}</span>
@@ -259,7 +259,7 @@
                   <div class="cp-origin-header mb-3">
                     <div class="d-flex align-center ga-2 mb-1">
                       <v-icon icon="mdi-file-document-outline" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption font-weight-medium text-truncate" style="color: rgba(230,210,180,0.85);">{{ origin.document.file_path || origin.document.document_title || 'Document' }}</span>
+                      <span class="text-caption font-weight-medium text-truncate" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.document.file_path || origin.document.document_title || 'Document' }}</span>
                     </div>
                     <div class="text-caption" style="color: var(--cp-muted);">Chunk {{ origin.document.chunk_index + 1 }} of {{ origin.document.chunk_total }}</div>
                     <div v-if="origin.document.contextual_prefix" class="mt-2 text-caption" style="color: var(--cp-muted); font-style: italic;">{{ origin.document.contextual_prefix }}</div>
@@ -277,7 +277,7 @@
                   <div class="cp-origin-header mb-3">
                     <div class="d-flex align-center ga-2">
                       <v-icon :icon="origin.origin_kind === 'derived' ? 'mdi-merge' : 'mdi-file-outline'" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption" style="color: rgba(230,210,180,0.85);">{{ origin.origin_kind === 'derived' ? 'Synthesised from multiple sources' : origin.source_type }}</span>
+                      <span class="text-caption" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.origin_kind === 'derived' ? 'Synthesised from multiple sources' : origin.source_type }}</span>
                     </div>
                   </div>
                   <pre class="cp-body-text" style="font-size: 13px; opacity: 0.8;">{{ origin.self_content }}</pre>
@@ -532,18 +532,15 @@ onMounted(() => fetchChapters())
 
 <style scoped>
 :root {
-  --cp-gold: var(--cp-gold);
   --cp-muted: rgba(var(--cp-gold-rgb), 0.45);
 }
 
 .chapters-panel {
-  --cp-gold: var(--cp-gold);
   --cp-muted: rgba(var(--cp-gold-rgb), 0.45);
-  background: rgba(20, 15, 8, 0.4);
+  background: rgba(var(--cp-paper-rgb), 0.4);
 }
 
 .entries-panel {
-  --cp-gold: var(--cp-gold);
   --cp-muted: rgba(var(--cp-gold-rgb), 0.45);
   background: rgba(var(--cp-paper-deep-rgb), 0.25);
 }

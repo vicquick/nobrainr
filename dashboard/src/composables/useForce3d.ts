@@ -27,7 +27,7 @@ export function layout3d(
   weight: ArrayLike<number>,  // per node, bigger = pulled closer to the centre
   opts: { radius?: number; ticks?: number; seed?: number } = {},
 ): Layout3d {
-  const R = opts.radius ?? 220
+  const R = opts.radius ?? 300
   const ticks = opts.ticks ?? 320
   const rand = rng(opts.seed ?? 7)
   const pos = new Float32Array(n * 3)
@@ -45,9 +45,11 @@ export function layout3d(
   let maxW = 1
   for (let i = 0; i < n; i++) maxW = Math.max(maxW, weight[i] || 0)
 
-  const repulse = 2600
-  const springLen = 70
-  const springK = 0.012
+  // dense graphs (6k links on 220 nodes) need weak springs and a strong push,
+  // otherwise the hubs collapse into one blob
+  const repulse = 9000
+  const springLen = 120
+  const springK = 0.004
   for (let k = 0; k < ticks; k++) {
     const alpha = 1 - k / ticks
     // repulsion
@@ -78,7 +80,7 @@ export function layout3d(
     }
     // gravity: heavy nodes sink to the middle, light ones float outward
     for (let i = 0; i < n; i++) {
-      const g = 0.004 + 0.02 * ((weight[i] || 0) / maxW)
+      const g = 0.0015 + 0.006 * ((weight[i] || 0) / maxW)
       vel[i * 3] -= pos[i * 3] * g * alpha
       vel[i * 3 + 1] -= pos[i * 3 + 1] * g * alpha
       vel[i * 3 + 2] -= pos[i * 3 + 2] * g * alpha
@@ -90,5 +92,18 @@ export function layout3d(
       pos[i] += v
     }
   }
+  // normalise: centre, then scale so the 95th-percentile node sits at R
+  let cx = 0, cy = 0, cz = 0
+  for (let i = 0; i < n; i++) { cx += pos[i * 3]; cy += pos[i * 3 + 1]; cz += pos[i * 3 + 2] }
+  cx /= n || 1; cy /= n || 1; cz /= n || 1
+  const dist: number[] = []
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] -= cx; pos[i * 3 + 1] -= cy; pos[i * 3 + 2] -= cz
+    dist.push(Math.hypot(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]))
+  }
+  dist.sort((a, b) => a - b)
+  const p95 = dist[Math.floor(dist.length * 0.95)] || 1
+  const k = R / p95
+  for (let i = 0; i < n * 3; i++) pos[i] *= k
   return { pos }
 }

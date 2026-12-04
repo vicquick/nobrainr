@@ -368,7 +368,6 @@ onMounted(async () => {
 
 <style scoped>
 .florilegium-page {
-  --cp-gold: var(--cp-gold);
   --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
   --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
   --cp-ink: rgba(var(--cp-ink-rgb), 0.94);

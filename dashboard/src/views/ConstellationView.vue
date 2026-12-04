@@ -1,5 +1,5 @@
 <template>
-  <div class="constellarium" :class="{ ready }">
+  <div class="constellarium codex-island" :class="{ ready }">
     <div ref="canvasHost" class="cosmos-host" />
 
     <p v-if="webglMissing" class="webgl-note">

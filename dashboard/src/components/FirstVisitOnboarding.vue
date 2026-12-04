@@ -90,7 +90,8 @@ const ORNAMENTS = ['❦', '✦', '⸻']
 const EYEBROWS = ['Codex · I.', 'Codex · II.', 'Codex · III.']
 
 // Only hide FAB on true detail/sub-pages (thread detail view)
-const DEEP_ROUTES = new Set(['thread-detail'])
+// lexicon: its own corner controls sit where the FAB would
+const DEEP_ROUTES = new Set(['thread-detail', 'lexicon'])
 
 const route = useRoute()
 const visible = ref(false)
