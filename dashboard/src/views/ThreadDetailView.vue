@@ -121,7 +121,7 @@ onMounted(load)
 .thread-page {
   /* Tokens come from global tokens.css now — local re-declarations
      dropped (their values matched the globals exactly). */
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 24px 24px 80px;
   min-height: 100vh;
@@ -140,7 +140,7 @@ onMounted(load)
   background: transparent;
   border: none;
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.05em;
@@ -156,7 +156,7 @@ onMounted(load)
   background: linear-gradient(90deg, var(--cp-gold-soft), transparent);
 }
 .source-tag {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.18em;
@@ -174,7 +174,7 @@ onMounted(load)
   padding: 24px 0 16px;
 }
 .thread-eyebrow {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.22em;
@@ -183,7 +183,7 @@ onMounted(load)
   margin: 0 0 8px;
 }
 .thread-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: clamp(24px, 3.5vw, 36px);
   font-weight: 400;
   letter-spacing: 0.02em;
@@ -192,7 +192,7 @@ onMounted(load)
   line-height: 1.3;
 }
 .thread-imported {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
   color: var(--cp-ink-mute);
@@ -227,7 +227,7 @@ onMounted(load)
   align-items: flex-end;
 }
 .msg-numeral {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 18px;
   color: var(--cp-gold-soft);
@@ -235,7 +235,7 @@ onMounted(load)
   line-height: 1;
 }
 .msg-role {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 10px;
   letter-spacing: 0.2em;
@@ -259,10 +259,10 @@ onMounted(load)
   /* font-size + line-height inherited from global .cp-prose
      (16px / 1.7 since PR #65) — local override removed to keep
      thread bodies in lock-step with memory bodies. */
-  color: rgba(238, 224, 196, 0.96);
+  color: rgba(var(--cp-ink-rgb), 0.96);
 }
 .role-assistant .msg-content.cp-prose {
-  color: rgba(238, 224, 196, 0.88);
+  color: rgba(var(--cp-ink-rgb), 0.88);
 }
 
 /* States */
@@ -271,7 +271,7 @@ onMounted(load)
   padding: 80px 0;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .ornament {
   display: block;

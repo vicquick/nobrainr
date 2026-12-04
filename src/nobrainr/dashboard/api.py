@@ -947,14 +947,26 @@ async def api_node_detail(request: Request) -> JSONResponse:
     if not entity:
         return JSONResponse({"error": "Entity not found"}, status_code=404)
 
-    connections = await queries.get_entity_connections(entity_id)
-    memories = await queries.get_entity_memories(entity_id)
+    # ?limit=N caps both lists (hub entities carry thousands of links: 10 MB
+    # for the biggest one) and adds the full counts; without it, all rows as before.
+    limit: int | None = None
+    if "limit" in request.query_params:
+        try:
+            limit = max(1, min(500, int(request.query_params["limit"])))
+        except ValueError:
+            return JSONResponse({"error": "Invalid limit"}, status_code=400)
 
-    return JSONResponse({
+    connections = await queries.get_entity_connections(entity_id, limit=limit)
+    memories = await queries.get_entity_memories(entity_id, limit=limit)
+
+    body = {
         "entity": entity,
         "connections": connections,
         "memories": memories,
-    })
+    }
+    if limit is not None:
+        body["totals"] = await queries.count_entity_links(entity_id)
+    return JSONResponse(body)
 
 
 # /api/stats runs ~15 count queries (1.8-2.3s measured on 2026-11-09) and is

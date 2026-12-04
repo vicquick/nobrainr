@@ -45,7 +45,12 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/galaxy',
+      redirect: '/lexicon',
+    },
+    {
+      path: '/lexicon',
+      name: 'lexicon',
+      component: () => import('@/views/LexiconView.vue'),
     },
     {
       path: '/galaxy',

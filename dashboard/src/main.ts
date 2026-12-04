@@ -6,11 +6,15 @@ import App from '@/App.vue'
 import { reveal } from '@/directives/reveal'
 import api from '@/api/client'
 import { watchConnection } from '@/api/connection-watch'
+import { applyStoredTheme } from '@/composables/useTheme'
 
 import '@mdi/font/css/materialdesignicons.css'
 import '@/styles/tokens.css'
 import '@/styles/motion.css'
 import '@/styles/tap-targets.css'
+import '@/styles/paper.css'
+
+applyStoredTheme()
 
 const pinia = createPinia()
 const app = createApp(App).use(vuetify).use(router).use(pinia).directive('reveal', reveal)

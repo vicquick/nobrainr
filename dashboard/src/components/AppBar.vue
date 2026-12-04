@@ -61,6 +61,18 @@
         </div>
 
         <button
+          class="chat-toggle theme-toggle"
+          :aria-label="theme === 'paper' ? 'Switch to the dark codex theme' : 'Switch to the paper theme'"
+          :title="theme === 'paper' ? 'Codex (dark)' : 'Paper (light)'"
+          @click="toggleTheme"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 3-3.5 3H16a2 2 0 0 0-1.5 3.3A2.3 2.3 0 0 1 12 22z" />
+            <circle cx="7.5" cy="10.5" r="1" /><circle cx="11" cy="7" r="1" /><circle cx="15.5" cy="8.5" r="1" />
+          </svg>
+        </button>
+        <button
           class="chat-toggle"
           :class="{ active: chatStore.isOpen }"
           @click="chatStore.toggle()"
@@ -127,12 +139,14 @@ import { useDisplay } from 'vuetify'
 import { useStatsStore } from '@/stores/stats'
 import { useChatStore } from '@/stores/chat'
 import { useCountUp } from '@/composables/useCountUp'
+import { useTheme } from '@/composables/useTheme'
 
 const route = useRoute()
 const { mobile, smAndDown } = useDisplay()
 const statsStore = useStatsStore()
 const chatStore = useChatStore()
 const drawer = ref(false)
+const { theme, toggle: toggleTheme } = useTheme()
 
 // Count-up tickers on first paint so the AppBar's vital-signs trio
 // behaves the same as Scheduler's Vitae quire — readers' eyes land
@@ -143,6 +157,7 @@ const entitiesTicker  = useCountUp(computed(() => statsStore.stats?.total_entiti
 const relationsTicker = useCountUp(computed(() => statsStore.stats?.total_relations ?? 0))
 
 const navLinks = [
+  { to: '/lexicon', label: 'Lexicon', icon: 'mdi-alphabetical-variant' },
   { to: '/commonplace', label: 'Commonplace', icon: 'mdi-book-open-page-variant' },
   { to: '/library', label: 'Library', icon: 'mdi-bookshelf' },
   { to: '/insights', label: 'Insights', icon: 'mdi-lightbulb-on-outline' },
@@ -162,10 +177,10 @@ const navLinks = [
    Pure CSS media queries handle the breakpoint hiding so there's no
    "desktop nav flashes then disappears" flicker. */
 .app-bar-folio {
-  background: linear-gradient(180deg, rgba(14, 11, 6, 0.92), rgba(18, 14, 8, 0.88)) !important;
-  border-bottom: 1px solid rgba(200, 169, 110, 0.18) !important;
+  background: linear-gradient(180deg, rgba(var(--cp-paper-deep-rgb), 0.92), rgba(var(--cp-paper-deep-rgb), 0.88)) !important;
+  border-bottom: 1px solid rgba(var(--cp-gold-rgb), 0.18) !important;
   backdrop-filter: blur(8px);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   width: 100% !important;
   max-width: 100vw !important;
   left: 0 !important;
@@ -194,22 +209,22 @@ const navLinks = [
   height: 34px;
   margin: 0 4px;
   background: transparent;
-  border: 1px solid rgba(200, 169, 110, 0.25);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.25);
   border-radius: 8px;
-  color: rgba(238, 224, 196, 0.78);
+  color: rgba(var(--cp-ink-rgb), 0.78);
   cursor: pointer;
   transition: all 150ms;
   flex-shrink: 0;
   padding: 0;
 }
 .panel-toggle:hover, .chat-toggle:hover {
-  border-color: #c8a96e;
-  color: #c8a96e;
+  border-color: var(--cp-gold);
+  color: var(--cp-gold);
 }
 .panel-toggle.active, .chat-toggle.active {
-  background: rgba(200, 169, 110, 0.12);
-  border-color: #c8a96e;
-  color: #c8a96e;
+  background: rgba(var(--cp-gold-rgb), 0.12);
+  border-color: var(--cp-gold);
+  color: var(--cp-gold);
 }
 .panel-toggle svg, .chat-toggle svg {
   display: block;
@@ -238,14 +253,14 @@ const navLinks = [
   min-width: 0;
 }
 .brand-ornament {
-  color: #c8a96e;
+  color: var(--cp-gold);
   font-size: 16px;
   line-height: 1;
   align-self: center;
   flex-shrink: 0;
 }
 .brand-name {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 17px;
   letter-spacing: 0.05em;
   font-style: italic;
@@ -253,8 +268,8 @@ const navLinks = [
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.brand-no { color: #c8a96e; }
-.brand-brainr { color: rgba(238, 224, 196, 0.94); }
+.brand-no { color: var(--cp-gold); }
+.brand-brainr { color: rgba(var(--cp-ink-rgb), 0.94); }
 
 /* Nav links — visible at ≥768px only (desktop+tablet wide). Below that,
    the drawer (panel-toggle) handles navigation. */
@@ -273,10 +288,10 @@ const navLinks = [
   display: inline-flex;
   align-items: center;
   padding: 4px 11px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   letter-spacing: 0.06em;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   text-decoration: none;
   font-style: italic;
   transition:
@@ -285,7 +300,7 @@ const navLinks = [
   position: relative;
   white-space: nowrap;
 }
-.folio-link:hover { color: rgba(238, 224, 196, 0.92); }
+.folio-link:hover { color: rgba(var(--cp-ink-rgb), 0.92); }
 .folio-link.active {
   color: var(--cp-gold);
   font-style: normal;
@@ -324,9 +339,9 @@ const navLinks = [
 }
 .folio-stats {
   display: none;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12px;
-  color: rgba(238, 224, 196, 0.65);
+  color: rgba(var(--cp-ink-rgb), 0.65);
   align-items: baseline;
   gap: 8px;
 }
@@ -339,14 +354,14 @@ const navLinks = [
   gap: 4px;
   font-variant-numeric: tabular-nums;
 }
-.stat-num { color: #c8a96e; font-weight: 400; }
+.stat-num { color: var(--cp-gold); font-weight: 400; }
 .stat-label {
   font-style: italic;
-  color: rgba(238, 224, 196, 0.45);
+  color: rgba(var(--cp-ink-rgb), 0.45);
   font-size: 11px;
   letter-spacing: 0.05em;
 }
-.stat-divider { color: rgba(200, 169, 110, 0.4); }
+.stat-divider { color: rgba(var(--cp-gold-rgb), 0.4); }
 
 /* Mobile (<480px): tighten everything, drop the ornament */
 @media (max-width: 480px) {
@@ -361,10 +376,10 @@ const navLinks = [
 .mobile-nav {
   background: linear-gradient(180deg, var(--cp-paper), var(--cp-paper-deep)) !important;
   border-right: 1px solid var(--cp-rule) !important;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 :deep(.mobile-nav .v-list-item) {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   letter-spacing: 0.05em;
   color: var(--cp-ink-mute);
@@ -379,7 +394,7 @@ const navLinks = [
 /* Codex-styled drawer stats — replaces the previous Vuetify v-chip
    stack with hand-drawn typographic vital signs that match the
    desktop bar's tabular-num gold-ink language. */
-.drawer-stats { font-family: Georgia, serif; }
+.drawer-stats { font-family: var(--cp-font-body); }
 .drawer-stats-eyebrow {
   font-style: italic;
   font-size: 10px;

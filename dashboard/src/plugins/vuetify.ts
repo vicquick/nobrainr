@@ -8,8 +8,42 @@ import { aliases, mdi } from 'vuetify/iconsets/mdi'
 // Graph canvas chrome, dialogs, system menus) feel like one book.
 export default createVuetify({
   theme: {
-    defaultTheme: 'dark',
+    // 'paper' is the default look (light, monochrome, grain); 'dark' is the
+    // codex theme. composables/useTheme.ts switches both this and
+    // html[data-theme], which styles/paper.css keys on.
+    defaultTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('nobrainr.theme') === 'dark') ? 'dark' : 'paper',
     themes: {
+      paper: {
+        dark: false,
+        colors: {
+          background: '#eaeae8',
+          surface: '#f2f2f0',
+          'surface-bright': '#f8f8f6',
+          'surface-variant': '#e3e3e1',
+          'on-surface': '#1a1a19',
+          'on-background': '#1a1a19',
+          primary: '#1a1a19',
+          'primary-darken-1': '#0a0a0a',
+          secondary: '#6b6b68',
+          'secondary-darken-1': '#4a4a48',
+          success: '#3f6b4a',
+          error: '#a3402f',
+          warning: '#8a6a2a',
+          info: '#3d5a75',
+          accent: '#1a1a19',
+        },
+        variables: {
+          'border-color': '#1a1a19',
+          'border-opacity': 0.16,
+          'high-emphasis-opacity': 0.94,
+          'medium-emphasis-opacity': 0.58,
+          'disabled-opacity': 0.34,
+          'hover-opacity': 0.04,
+          'focus-opacity': 0.08,
+          'activated-opacity': 0.08,
+          'pressed-opacity': 0.12,
+        },
+      },
       dark: {
         dark: true,
         colors: {

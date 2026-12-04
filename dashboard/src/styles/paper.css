@@ -1,0 +1,227 @@
+/* ---------------------------------------------------------------
+   nobrainr — paper theme (html[data-theme="paper"])
+
+   Light grey paper with film grain, near-black ink, Helvetica Neue for
+   text and a monospace for small uppercase labels. Monochrome: the
+   accent is the ink itself; weight and size carry the hierarchy.
+   The codex (dark, gold) theme stays the fallback: every component
+   reads the theme channels from styles/tokens.css, so this file only
+   swaps values plus a few global type rules.
+
+   Server Mono: SIL Open Font License 1.1, (c) 2024 Internet
+   Development Studio Company — public/fonts/server-mono/OFL.md
+--------------------------------------------------------------- */
+
+@font-face {
+  font-family: 'Server Mono';
+  src: url('/fonts/server-mono/ServerMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+html[data-theme="paper"] {
+  color-scheme: light;
+
+  --cp-gold-rgb:         26, 26, 25;
+  --cp-gold-bright-rgb:  10, 10, 10;
+  --cp-ink-rgb:          26, 26, 25;
+  --cp-paper-rgb:        242, 242, 240;
+  --cp-paper-deep-rgb:   234, 234, 232;
+  --cp-paper-raised-rgb: 248, 248, 246;
+  --cp-ink-solid:        #1a1a19;
+  --cp-paper-raised:     #f8f8f6;
+  --cp-font-body:   'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+  --cp-font-mono:   'Server Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --cp-gold:        #1a1a19;
+  --cp-gold-bright: #0a0a0a;
+  --cp-gold-soft:   rgba(26, 26, 25, 0.55);
+  --cp-gold-faint:  rgba(26, 26, 25, 0.16);
+  --cp-gold-trace:  rgba(26, 26, 25, 0.05);
+
+  --cp-ink:         rgba(26, 26, 25, 0.94);
+  --cp-ink-mute:    rgba(26, 26, 25, 0.58);
+  --cp-ink-faint:   rgba(26, 26, 25, 0.34);
+
+  --cp-paper:       #f2f2f0;
+  --cp-paper-deep:  #eaeae8;
+  --cp-rule:        rgba(26, 26, 25, 0.16);
+
+  --cp-ease:        cubic-bezier(0.16, 1, 0.3, 1);
+  --cp-ease-decel:  cubic-bezier(0.16, 1, 0.3, 1);
+
+  --cp-focus-ring:  0 0 0 2px #eaeae8, 0 0 0 4px rgba(26, 26, 25, 0.7);
+
+  /* paper-only tokens */
+  --pp-hair:   rgba(26, 26, 25, 0.16);
+  --pp-pill:   999px;
+  --pp-track:  0.2em;     /* mono label tracking */
+}
+
+/* Page: paper + grain. The grain is a fixed SVG turbulence tile laid
+   over everything with multiply, so cards and panels get it too. */
+html[data-theme="paper"] .folio-app {
+  background: #eaeae8 !important;
+  color: var(--cp-ink);
+  font-family: var(--cp-font-body);
+  -webkit-font-smoothing: antialiased;
+}
+html[data-theme="paper"] .folio-app::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  pointer-events: none;
+  opacity: 0.22;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="paper"] .folio-app::after { display: none; }
+}
+
+/* Type: no italics, no small caps; headings bold and tight. */
+html[data-theme="paper"] .folio-app *:not(em):not(i):not(.mdi):not(.v-icon) {
+  font-style: normal;
+  font-variant: normal;
+}
+html[data-theme="paper"] .folio-app :is(h1, h2, h3) {
+  font-family: var(--cp-font-body);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  color: var(--cp-ink-solid);
+}
+html[data-theme="paper"] .folio-app :is(h4, h5, h6) {
+  font-family: var(--cp-font-body);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Eyebrows / kickers / small labels -> mono, uppercase, wide tracking */
+html[data-theme="paper"] .folio-app :is(
+  [class*="eyebrow"], [class*="kicker"], [class*="overline"],
+  .stat-label, .folio-link, .drawer-stats-eyebrow
+) {
+  font-family: var(--cp-font-mono) !important;
+  text-transform: uppercase;
+  letter-spacing: var(--pp-track) !important;
+  font-size: 10.5px !important;
+  font-weight: 400 !important;
+}
+
+/* Vuetify surfaces */
+html[data-theme="paper"] .folio-app .v-card,
+html[data-theme="paper"] .folio-app .v-sheet,
+html[data-theme="paper"] .v-overlay__content > .v-card,
+html[data-theme="paper"] .v-navigation-drawer {
+  background: #f2f2f0 !important;
+  color: var(--cp-ink) !important;
+  border-color: var(--pp-hair) !important;
+}
+html[data-theme="paper"] .v-btn {
+  border-radius: var(--pp-pill) !important;
+  text-transform: none;
+  letter-spacing: -0.005em;
+  font-family: var(--cp-font-body);
+}
+html[data-theme="paper"] .v-chip {
+  border-radius: var(--pp-pill) !important;
+  font-family: var(--cp-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+html[data-theme="paper"] input,
+html[data-theme="paper"] textarea,
+html[data-theme="paper"] select {
+  font-family: var(--cp-font-body);
+}
+
+/* Scrollbar + selection in ink */
+html[data-theme="paper"] ::-webkit-scrollbar-track { background: transparent; }
+html[data-theme="paper"] ::-webkit-scrollbar-thumb {
+  background: rgba(26, 26, 25, 0.18);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+html[data-theme="paper"] ::selection { background: #1a1a19; color: #f2f2f0; }
+
+/* ── Paper primitives (used by LexiconView and the app bar) ─────── */
+.pp-round {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--cp-rule);
+  background: rgba(var(--cp-paper-rgb), 0.72);
+  backdrop-filter: blur(6px);
+  color: var(--cp-ink);
+  cursor: pointer;
+  transition: background var(--cp-dur-hover) var(--cp-ease),
+              border-color var(--cp-dur-hover) var(--cp-ease),
+              transform var(--cp-dur-hover) var(--cp-ease);
+}
+.pp-round:hover { border-color: var(--cp-ink-faint); background: rgba(var(--cp-paper-raised-rgb), 0.95); }
+.pp-round:active { transform: scale(0.96); }
+.pp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid var(--cp-rule);
+  font-family: var(--cp-font-body);
+  font-size: 14.5px;
+  letter-spacing: -0.01em;
+  color: var(--cp-ink);
+  background: transparent;
+  cursor: pointer;
+}
+.pp-pill--ink { background: var(--cp-ink-solid); color: rgb(var(--cp-paper-rgb)); border-color: transparent; }
+.pp-mono {
+  font-family: var(--cp-font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  font-size: 10.5px;
+}
+
+/* ── App bar in paper ─────────────────────────────────────────── */
+html[data-theme="paper"] .app-bar-folio {
+  background: rgba(234, 234, 232, 0.86) !important;
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--pp-hair) !important;
+  box-shadow: none !important;
+}
+html[data-theme="paper"] .app-bar-folio .brand-ornament { display: none; }
+html[data-theme="paper"] .app-bar-folio .brand-name {
+  font-family: var(--cp-font-body);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  color: var(--cp-ink-solid);
+}
+html[data-theme="paper"] .app-bar-folio .brand-no {
+  font-family: var(--cp-font-mono);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+html[data-theme="paper"] .app-bar-folio .folio-link { color: var(--cp-ink-mute); }
+html[data-theme="paper"] .app-bar-folio .folio-link.active,
+html[data-theme="paper"] .app-bar-folio .folio-link:hover { color: var(--cp-ink-solid); }
+html[data-theme="paper"] .app-bar-folio .stat-num {
+  font-family: var(--cp-font-body);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--cp-ink-solid);
+}
+html[data-theme="paper"] .app-bar-folio :is(.panel-toggle, .chat-toggle) {
+  border-radius: 50%;
+  border-color: var(--pp-hair);
+  color: var(--cp-ink);
+  width: 36px;
+  height: 36px;
+}

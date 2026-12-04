@@ -368,12 +368,12 @@ onMounted(async () => {
 
 <style scoped>
 .florilegium-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  --cp-gold: var(--cp-gold);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   min-height: calc(100vh - 64px);
 }
@@ -419,7 +419,7 @@ onMounted(async () => {
   margin-bottom: 8px;
 }
 .folio-label {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   letter-spacing: 0.22em;
   text-transform: uppercase;
@@ -439,7 +439,7 @@ onMounted(async () => {
 }
 
 .index-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 28px;
   font-weight: 400;
   letter-spacing: 0.02em;
@@ -465,7 +465,7 @@ onMounted(async () => {
   border: none;
   border-bottom: 1px solid var(--cp-gold-faint);
   padding: 6px 6px 6px 22px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 14px;
   color: var(--cp-ink);
@@ -488,7 +488,7 @@ onMounted(async () => {
   background: transparent;
   border: 1px solid var(--cp-gold-faint);
   color: var(--cp-ink);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12px;
   font-style: italic;
   padding: 4px 22px 4px 8px;
@@ -504,7 +504,7 @@ onMounted(async () => {
 .folio-select:hover { border-color: var(--cp-gold-soft); }
 .folio-select:focus { outline: none; border-color: var(--cp-gold); }
 .folio-select option {
-  background: #14110a;
+  background: var(--cp-paper);
   color: var(--cp-ink);
 }
 
@@ -514,7 +514,7 @@ onMounted(async () => {
   gap: 10px;
 }
 .quality-label {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   color: var(--cp-ink-mute);
@@ -526,7 +526,7 @@ onMounted(async () => {
   accent-color: var(--cp-gold);
 }
 .quality-value {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
@@ -546,7 +546,7 @@ onMounted(async () => {
   border-top: 1px dotted var(--cp-gold-faint);
 }
 .active-filter-eyebrow {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11.5px;
   letter-spacing: 0.16em;
@@ -558,10 +558,10 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12.5px;
   color: var(--cp-ink);
-  background: rgba(200, 169, 110, 0.10);
+  background: rgba(var(--cp-gold-rgb), 0.10);
   border: 1px solid var(--cp-gold-faint);
   border-left: 2px solid var(--cp-gold);
   padding: 3px 4px 3px 8px;
@@ -596,7 +596,7 @@ onMounted(async () => {
   margin-left: auto;
   background: transparent;
   border: 0;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
   letter-spacing: 0.04em;
@@ -616,7 +616,7 @@ onMounted(async () => {
 .tag-facets { margin: 14px 0 10px; }
 .tag-facets-eyebrow {
   margin: 0 0 8px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11.5px;
   letter-spacing: 0.18em;
@@ -637,7 +637,7 @@ onMounted(async () => {
   border: 1px solid var(--cp-gold-faint);
   border-radius: 2px;
   padding: 2px 8px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12px;
   font-style: italic;
   color: var(--cp-ink-mute);
@@ -655,7 +655,7 @@ onMounted(async () => {
 .tag-facet:focus-visible {
   color: var(--cp-ink);
   border-color: var(--cp-gold-soft);
-  background: rgba(200, 169, 110, 0.04);
+  background: rgba(var(--cp-gold-rgb), 0.04);
 }
 .tag-facet:focus-visible { outline: none; }
 .tag-facet-active {
@@ -674,7 +674,7 @@ onMounted(async () => {
   color: var(--cp-gold-soft);
   font-variant-numeric: tabular-nums;
 }
-.tag-facet-active .tag-facet-cnt { color: rgba(20, 17, 10, 0.6); }
+.tag-facet-active .tag-facet-cnt { color: rgba(var(--cp-paper-rgb), 0.6); }
 .tag-facet-more {
   font-style: italic;
   color: var(--cp-gold-soft);
@@ -702,9 +702,9 @@ onMounted(async () => {
   height: 76px;
   margin: 8px 0;
   background: linear-gradient(
-    90deg, rgba(200, 169, 110, 0.04) 25%,
-    rgba(200, 169, 110, 0.08) 50%,
-    rgba(200, 169, 110, 0.04) 75%
+    90deg, rgba(var(--cp-gold-rgb), 0.04) 25%,
+    rgba(var(--cp-gold-rgb), 0.08) 50%,
+    rgba(var(--cp-gold-rgb), 0.04) 75%
   );
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
@@ -719,7 +719,7 @@ onMounted(async () => {
   padding: 48px 16px;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .empty-mark {
   display: block;
@@ -732,7 +732,7 @@ onMounted(async () => {
 .refining-note {
   display: flex; align-items: center; gap: 8px;
   margin: 0 0 10px; font-size: 12px; font-style: italic; letter-spacing: 0.04em;
-  font-family: Georgia, serif; color: var(--cp-ink-mute);
+  font-family: var(--cp-font-body); color: var(--cp-ink-mute);
 }
 
 /* PAGE (right) — body scrolls on mobile, internal scroll on desktop */
@@ -757,7 +757,7 @@ onMounted(async () => {
   display: block;
 }
 .empty-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 24px;
   font-weight: 400;
   font-style: italic;
@@ -781,7 +781,7 @@ onMounted(async () => {
   background: transparent;
   border: 1px solid var(--cp-gold-soft);
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.1em;
@@ -790,7 +790,7 @@ onMounted(async () => {
   transition: all 200ms;
 }
 .folio-button:hover:not(:disabled) {
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   border-color: var(--cp-gold);
 }
 .folio-button:disabled { opacity: 0.6; cursor: wait; }
@@ -800,7 +800,7 @@ onMounted(async () => {
   padding: 24px 0 32px;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
 }
 .end-of-list .ornament-sm {

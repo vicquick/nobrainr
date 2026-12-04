@@ -405,16 +405,16 @@ onUnmounted(() => {
 
 <style scoped>
 .annals-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  --cp-bg: rgba(18, 14, 8, 0.4);
-  --cp-bg-deep: rgba(14, 11, 6, 0.55);
+  --cp-gold: var(--cp-gold);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  --cp-bg: rgba(var(--cp-paper-deep-rgb), 0.4);
+  --cp-bg-deep: rgba(var(--cp-paper-deep-rgb), 0.55);
   --rejected: #c47a6a;
   --pending: #c89e6e;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 32px 24px 80px;
   min-height: 100vh;
@@ -472,7 +472,7 @@ onUnmounted(() => {
 .queue-error em { color: var(--rejected); }
 
 .annals-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: clamp(34px, 4.5vw, 48px);
   font-weight: 400;
   letter-spacing: 0.02em;
@@ -509,7 +509,7 @@ onUnmounted(() => {
   background: transparent;
   border: 1px solid var(--cp-gold-faint);
   color: var(--cp-ink);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   padding: 4px 22px 4px 10px;
   cursor: pointer;
@@ -523,7 +523,7 @@ onUnmounted(() => {
 .folio-select:hover { border-color: var(--cp-gold-soft); }
 .folio-select:focus { outline: none; border-color: var(--cp-gold); }
 .folio-select option {
-  background: #14110a;
+  background: var(--cp-paper);
   color: var(--cp-ink);
 }
 
@@ -539,7 +539,7 @@ onUnmounted(() => {
   margin-bottom: 20px;
 }
 .day-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   font-weight: 400;
   letter-spacing: 0.18em;
@@ -556,7 +556,7 @@ onUnmounted(() => {
   align-self: center;
 }
 .day-count {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
   color: var(--cp-ink-mute);
@@ -581,10 +581,10 @@ onUnmounted(() => {
 }
 .annal-entry:hover {
   padding-left: 12px;
-  background: rgba(200, 169, 110, 0.025);
+  background: rgba(var(--cp-gold-rgb), 0.025);
 }
 .annal-entry.entry-expanded {
-  background: rgba(200, 169, 110, 0.04);
+  background: rgba(var(--cp-gold-rgb), 0.04);
 }
 .annal-entry.entry-ghost {
   opacity: 0.85;
@@ -603,10 +603,10 @@ onUnmounted(() => {
   text-align: right;
   padding-right: 12px;
   border-right: 1px solid var(--cp-gold-faint);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .margin-glyph {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 18px;
   line-height: 1;
   color: var(--cp-gold-soft);
@@ -628,7 +628,7 @@ onUnmounted(() => {
   min-width: 0;
 }
 .entry-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
   font-weight: 400;
   line-height: 1.5;
@@ -637,20 +637,20 @@ onUnmounted(() => {
 }
 .entry-title.ghost { color: var(--cp-ink-mute); font-style: italic; }
 .entry-preview {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   line-height: 1.6;
   color: var(--cp-ink-mute);
   margin: 0 0 10px;
 }
 .entry-expanded {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 14px;
   line-height: 1.7;
   color: var(--cp-ink);
   margin: 0 0 12px;
   padding: 12px 16px;
-  background: rgba(200, 169, 110, 0.04);
+  background: rgba(var(--cp-gold-rgb), 0.04);
   border-left: 2px solid var(--cp-gold-soft);
   white-space: pre-wrap;
 }
@@ -667,7 +667,7 @@ onUnmounted(() => {
   border-top: 1px dotted var(--cp-gold-faint);
 }
 .page-nav-label {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   color: var(--cp-ink-mute);
@@ -677,7 +677,7 @@ onUnmounted(() => {
   background: transparent;
   border: 1px solid var(--cp-gold-faint);
   color: var(--cp-ink-mute);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 11px;
   font-style: italic;
   padding: 2px 7px;
@@ -690,7 +690,7 @@ onUnmounted(() => {
 .page-btn.active {
   border-color: var(--cp-gold);
   color: var(--cp-gold);
-  background: rgba(200, 169, 110, 0.1);
+  background: rgba(var(--cp-gold-rgb), 0.1);
 }
 
 /* META ROW */
@@ -699,7 +699,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .meta-tag {
   font-size: 11px;
@@ -767,7 +767,7 @@ onUnmounted(() => {
   display: inline-block;
   width: 50px;
   height: 2px;
-  background: rgba(200, 169, 110, 0.1);
+  background: rgba(var(--cp-gold-rgb), 0.1);
   position: relative;
 }
 .importance-fill {
@@ -776,7 +776,7 @@ onUnmounted(() => {
   background: var(--cp-gold);
 }
 .entry-chev {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-gold-soft);
   font-size: 12px;
   font-style: italic;
@@ -794,7 +794,7 @@ onUnmounted(() => {
   padding: 80px 0;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .annals-empty .ornament {
   display: block;
@@ -814,7 +814,7 @@ onUnmounted(() => {
   background: transparent;
   border: 1px solid var(--cp-gold-soft);
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.1em;
@@ -823,7 +823,7 @@ onUnmounted(() => {
   transition: all 200ms;
 }
 .folio-button:hover:not(:disabled) {
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   border-color: var(--cp-gold);
 }
 .folio-button:disabled { opacity: 0.6; cursor: wait; }

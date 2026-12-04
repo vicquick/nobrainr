@@ -157,12 +157,12 @@ onMounted(() => {
 
 <style scoped>
 .threads-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  --cp-gold: var(--cp-gold);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 32px 24px 80px;
   min-height: 100vh;
@@ -195,7 +195,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 .threads-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: clamp(34px, 4.5vw, 48px);
   font-weight: 400; letter-spacing: 0.02em;
   margin: 0 0 4px; color: var(--cp-ink);
@@ -227,7 +227,7 @@ onMounted(() => {
   border: none;
   border-bottom: 1px solid var(--cp-gold-faint);
   padding: 6px 6px 6px 22px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 14px;
   color: var(--cp-ink);
@@ -241,7 +241,7 @@ onMounted(() => {
   background: transparent;
   border: 1px solid var(--cp-gold-faint);
   color: var(--cp-ink);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   padding: 6px 22px 6px 10px;
@@ -255,13 +255,13 @@ onMounted(() => {
 }
 .folio-select:hover { border-color: var(--cp-gold-soft); }
 .folio-select:focus { outline: none; border-color: var(--cp-gold); }
-.folio-select option { background: #14110a; color: var(--cp-ink); }
+.folio-select option { background: var(--cp-paper); color: var(--cp-ink); }
 
 .folio-button {
   background: transparent;
   border: 1px solid var(--cp-gold-soft);
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.1em;
@@ -270,7 +270,7 @@ onMounted(() => {
   transition: all 200ms;
 }
 .folio-button:hover:not(:disabled) {
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   border-color: var(--cp-gold);
 }
 .folio-button:disabled { opacity: 0.5; cursor: wait; }
@@ -293,10 +293,10 @@ onMounted(() => {
 }
 .thread-line:hover {
   padding-left: 14px;
-  background: rgba(200, 169, 110, 0.03);
+  background: rgba(var(--cp-gold-rgb), 0.03);
 }
 .thread-numeral {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 16px;
   color: var(--cp-gold);
@@ -304,7 +304,7 @@ onMounted(() => {
   letter-spacing: 0.05em;
 }
 .thread-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
   color: var(--cp-ink);
   margin: 0 0 4px;
@@ -314,7 +314,7 @@ onMounted(() => {
   text-overflow: ellipsis;
 }
 .thread-meta {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
   color: var(--cp-ink-mute);
@@ -341,7 +341,7 @@ onMounted(() => {
   padding: 80px 0;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .ornament {
   display: block;

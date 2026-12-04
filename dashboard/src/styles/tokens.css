@@ -8,6 +8,20 @@
 --------------------------------------------------------------- */
 
 :root {
+  /* Theme channels. Components write rgba(var(--cp-gold-rgb), a) so a theme
+     only swaps triplets here; styles/paper.css overrides them for the
+     paper theme (html[data-theme="paper"]). */
+  --cp-gold-rgb:         200, 169, 110;
+  --cp-gold-bright-rgb:  226, 201, 138;
+  --cp-ink-rgb:          238, 224, 196;
+  --cp-paper-rgb:        20, 17, 10;
+  --cp-paper-deep-rgb:   14, 11, 6;
+  --cp-paper-raised-rgb: 28, 24, 16;
+  --cp-ink-solid:        #eee0c4;
+  --cp-paper-raised:     #1c1810;
+  --cp-font-body:   Georgia, 'Palatino Linotype', Palatino, 'Hoefler Text', serif;
+  --cp-font-mono:   ui-monospace, SFMono-Regular, Menlo, monospace;
+
   /* Codex palette */
   --cp-gold:        #c8a96e;
   --cp-gold-bright: #e2c98a;

@@ -167,28 +167,28 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
 .panel-header {
   border-bottom: 1px solid var(--cp-rule);
   background: var(--cp-gold-trace);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .entity-name {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 22px;
   font-weight: 400;
   letter-spacing: 0.02em;
-  color: rgba(238, 224, 196, 0.96);
+  color: rgba(var(--cp-ink-rgb), 0.96);
   line-height: 1.3;
 }
 .entity-description {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 14.5px;
-  color: rgba(238, 224, 196, 0.72);
+  color: rgba(var(--cp-ink-rgb), 0.72);
   line-height: 1.65;
 }
 .stat-item {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   color: var(--cp-ink-mute);
@@ -199,7 +199,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.18em;
@@ -210,7 +210,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
   border-bottom: 1px solid var(--cp-gold-faint);
 }
 .section-count {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.05em;
@@ -234,7 +234,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
     transform var(--cp-dur-hover) var(--cp-ease);
   display: flex;
   align-items: baseline;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .connection-item:hover,
 .connection-item:focus-visible {
@@ -246,7 +246,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
 .conn-arrow { margin-right: 8px; flex-shrink: 0; }
 .conn-relation {
   display: inline-block;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 10px;
   letter-spacing: 0.12em;
@@ -255,12 +255,12 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
   margin-right: 8px;
 }
 .conn-target {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
-  color: rgba(238, 224, 196, 0.92);
+  color: rgba(var(--cp-ink-rgb), 0.92);
 }
 .conn-confidence {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-variant-numeric: tabular-nums;
   font-style: italic;
   font-size: 11px;
@@ -281,19 +281,19 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
     border-left-color var(--cp-dur-hover) var(--cp-ease);
 }
 .memory-item:hover {
-  background: rgba(200, 169, 110, 0.06);
+  background: rgba(var(--cp-gold-rgb), 0.06);
   border-left-color: var(--cp-gold);
 }
 .memory-text {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
-  color: rgba(238, 224, 196, 0.88);
+  color: rgba(var(--cp-ink-rgb), 0.88);
   line-height: 1.6;
 }
 /* Codex inline category — italic small-caps lozenge instead of Vuetify
    chip. Reads as a marginalia tag, not a UI control. */
 .memory-cat {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11.5px;
   letter-spacing: 0.14em;
@@ -304,7 +304,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
   border-radius: 2px;
 }
 .memory-date {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12.5px;
   color: var(--cp-ink-faint);
@@ -313,7 +313,7 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
 .memory-overflow {
   margin: 12px 0 0;
   text-align: center;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13.5px;
   color: var(--cp-ink-mute);
@@ -325,13 +325,13 @@ function memoryPreview(mem: { summary?: string; content?: string }): string {
   max-width: 36ch;
 }
 .empty-headline {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   color: var(--cp-ink-mute);
   margin: 0 0 6px;
 }
 .empty-hint {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13.5px;
   color: var(--cp-ink-faint);

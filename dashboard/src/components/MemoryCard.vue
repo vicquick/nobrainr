@@ -91,21 +91,21 @@ const qualityClass = computed(() => {
   grid-template-columns: 56px 1fr;
   gap: 12px;
   padding: 12px 8px;
-  border-bottom: 1px dotted rgba(200, 169, 110, 0.18);
+  border-bottom: 1px dotted rgba(var(--cp-gold-rgb), 0.18);
   cursor: pointer;
   transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .folio-card:hover {
   padding-left: 12px;
-  background: rgba(200, 169, 110, 0.03);
+  background: rgba(var(--cp-gold-rgb), 0.03);
 }
 .folio-card.selected {
-  background: rgba(200, 169, 110, 0.06);
-  border-left: 2px solid #c8a96e;
+  background: rgba(var(--cp-gold-rgb), 0.06);
+  border-left: 2px solid var(--cp-gold);
   padding-left: 14px;
 }
-.folio-card.selected .card-glyph { color: #c8a96e; }
+.folio-card.selected .card-glyph { color: var(--cp-gold); }
 
 /* Marginalia */
 .card-margin {
@@ -114,20 +114,20 @@ const qualityClass = computed(() => {
   align-items: flex-end;
   gap: 4px;
   padding-right: 12px;
-  border-right: 1px solid rgba(200, 169, 110, 0.18);
+  border-right: 1px solid rgba(var(--cp-gold-rgb), 0.18);
   text-align: right;
 }
 .card-glyph {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 16px;
-  color: rgba(200, 169, 110, 0.45);
+  color: rgba(var(--cp-gold-rgb), 0.45);
   line-height: 1;
 }
 .card-date {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 11.5px;
   font-style: italic;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
@@ -135,54 +135,54 @@ const qualityClass = computed(() => {
 /* Body */
 .card-body { min-width: 0; }
 .card-text {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
   line-height: 1.55;
-  color: rgba(238, 224, 196, 0.94);
+  color: rgba(var(--cp-ink-rgb), 0.94);
   margin: 0 0 6px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.folio-card.selected .card-text { color: rgba(238, 224, 196, 0.98); }
+.folio-card.selected .card-text { color: rgba(var(--cp-ink-rgb), 0.98); }
 
 .card-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12.5px;
 }
 .meta-tag {
   font-style: italic;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #c8a96e;
+  color: var(--cp-gold);
   font-size: 11.5px;
 }
 .meta-fig {
   font-style: italic;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   font-variant-numeric: tabular-nums;
 }
-.meta-fig em { color: rgba(238, 224, 196, 0.9); font-style: normal; }
+.meta-fig em { color: rgba(var(--cp-ink-rgb), 0.9); font-style: normal; }
 .meta-fig.accent-good { color: #8aa96e; }
 .meta-fig.accent-mid { color: #c89e6e; }
-.meta-fig.accent-low { color: rgba(238, 224, 196, 0.45); }
+.meta-fig.accent-low { color: rgba(var(--cp-ink-rgb), 0.45); }
 .pct { font-size: 11px; }
 
 .meta-tags {
   font-style: italic;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   font-size: 12.5px;
   display: inline-flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px;
 }
-.meta-tags em { color: rgba(238, 224, 196, 0.7); font-style: italic; }
-.tag-sep { color: rgba(200, 169, 110, 0.45); }
-.tag-more { color: rgba(200, 169, 110, 0.55); margin-left: 4px; }
+.meta-tags em { color: rgba(var(--cp-ink-rgb), 0.7); font-style: italic; }
+.tag-sep { color: rgba(var(--cp-gold-rgb), 0.45); }
+.tag-more { color: rgba(var(--cp-gold-rgb), 0.55); margin-left: 4px; }
 </style>

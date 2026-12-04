@@ -40,20 +40,20 @@ const glyph = computed(() => TYPE_META[props.type]?.glyph || '·')
   align-items: baseline;
   gap: 5px;
   padding: 2px 8px;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.05em;
-  color: rgba(238, 224, 196, 0.7);
-  background: rgba(200, 169, 110, 0.06);
-  border: 1px solid rgba(200, 169, 110, 0.18);
+  color: rgba(var(--cp-ink-rgb), 0.7);
+  background: rgba(var(--cp-gold-rgb), 0.06);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.18);
   cursor: default;
   transition: all 150ms;
 }
 .entity-badge:hover {
-  background: rgba(200, 169, 110, 0.12);
-  border-color: rgba(200, 169, 110, 0.35);
-  color: rgba(238, 224, 196, 0.95);
+  background: rgba(var(--cp-gold-rgb), 0.12);
+  border-color: rgba(var(--cp-gold-rgb), 0.35);
+  color: rgba(var(--cp-ink-rgb), 0.95);
 }
 .entity-glyph {
   font-style: normal;

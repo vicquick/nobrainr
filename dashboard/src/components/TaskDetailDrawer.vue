@@ -353,7 +353,7 @@ function statusGlyph(s: string): string {
 .drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(8, 6, 2, 0.45);
+  background: rgba(var(--cp-paper-deep-rgb), 0.45);
   backdrop-filter: blur(2px);
 }
 .drawer-panel {
@@ -362,12 +362,12 @@ function statusGlyph(s: string): string {
   height: 100vh;
   overflow-y: auto;
   background:
-    radial-gradient(800px 600px at 80% 0%, rgba(200, 169, 110, 0.04), transparent 60%),
+    radial-gradient(800px 600px at 80% 0%, rgba(var(--cp-gold-rgb), 0.04), transparent 60%),
     linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%);
   border-left: 1px solid var(--cp-rule);
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.5);
   padding: 28px 28px 48px;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
 }
 
@@ -523,7 +523,7 @@ function statusGlyph(s: string): string {
   padding: 10px 12px;
   white-space: pre-wrap;
   word-break: break-word;
-  color: rgba(238, 224, 196, 0.85);
+  color: rgba(var(--cp-ink-rgb), 0.85);
   border-radius: 2px;
   max-height: 220px;
   overflow-y: auto;
@@ -542,7 +542,7 @@ function statusGlyph(s: string): string {
   padding: 6px 8px;
   margin: 0 -8px;
   border-radius: 2px;
-  border-bottom: 1px dotted rgba(200, 169, 110, 0.10);
+  border-bottom: 1px dotted rgba(var(--cp-gold-rgb), 0.10);
   font-size: 14.5px;
   cursor: pointer;
   transition:
@@ -563,10 +563,10 @@ function statusGlyph(s: string): string {
   display: block;
   margin: 0 -8px 6px;
   padding: 10px 12px 12px;
-  background: rgba(8, 6, 2, 0.35);
+  background: rgba(var(--cp-paper-deep-rgb), 0.35);
   border-left: 2px solid var(--cp-gold-soft);
   border-bottom: 1px dotted var(--cp-gold-faint);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   animation: run-detail-in 220ms var(--cp-ease-decel) both;
 }
 .run-detail.run-failed { border-left-color: #c46a6a; }
@@ -604,7 +604,7 @@ function statusGlyph(s: string): string {
   margin: 8px 0 0;
   white-space: pre-wrap;
   word-break: break-word;
-  color: rgba(238, 224, 196, 0.85);
+  color: rgba(var(--cp-ink-rgb), 0.85);
   border-radius: 2px;
   max-height: 180px;
   overflow-y: auto;
