@@ -63,9 +63,7 @@
       <RouterLink to="/commonplace" class="lx-brand"><b>no</b>brainr</RouterLink>
       <div class="lx-hint" v-if="!entry && loaded">Drag to rotate <span class="lx-dot" /> Scroll to zoom</div>
       <div class="lx-corner">
-        <button class="pp-round" :aria-label="theme === 'paper' ? 'Switch to the dark codex theme' : 'Switch to the paper theme'" @click="toggleTheme">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 3-3.5 3H16a2 2 0 0 0-1.5 3.3A2.3 2.3 0 0 1 12 22z" /><circle cx="7.5" cy="10.5" r="1" /><circle cx="11" cy="7" r="1" /><circle cx="15.5" cy="8.5" r="1" /></svg>
-        </button>
+        <ThemeSwitch compact />
         <button class="pp-round" :aria-label="spinning ? 'Pause rotation' : 'Resume rotation'" @click="spinning = !spinning">
           <svg v-if="spinning" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
           <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 5l12 7-12 7z" /></svg>
@@ -164,6 +162,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import api from '@/api/client'
 import { layout3d } from '@/composables/useForce3d'
 import { useTheme } from '@/composables/useTheme'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 
 /* ── data ─────────────────────────────────────────────────────── */
 interface LexNode { id: string; name: string; degree: number; community: number }
@@ -182,7 +181,7 @@ const LABELS_ALWAYS = 30
 
 const route = useRoute()
 const router = useRouter()
-const { theme, toggle: toggleTheme } = useTheme()
+const { theme } = useTheme()
 
 const rootRef = ref<HTMLElement>()
 const stageRef = ref<HTMLElement>()
@@ -789,7 +788,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .lx-dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
-.lx-corner { position: absolute; right: 28px; bottom: 24px; z-index: 2; display: flex; gap: 10px; }
+.lx-corner { position: absolute; right: 28px; bottom: 24px; z-index: 2; display: flex; align-items: center; gap: 10px; }
 .lx-loading {
   position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
   color: var(--cp-ink-mute);

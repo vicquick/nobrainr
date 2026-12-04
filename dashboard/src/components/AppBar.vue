@@ -60,18 +60,7 @@
           </span>
         </div>
 
-        <button
-          class="chat-toggle theme-toggle"
-          :aria-label="theme === 'paper' ? 'Switch to the dark codex theme' : 'Switch to the paper theme'"
-          :title="theme === 'paper' ? 'Codex (dark)' : 'Paper (light)'"
-          @click="toggleTheme"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
-               stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 3-3.5 3H16a2 2 0 0 0-1.5 3.3A2.3 2.3 0 0 1 12 22z" />
-            <circle cx="7.5" cy="10.5" r="1" /><circle cx="11" cy="7" r="1" /><circle cx="15.5" cy="8.5" r="1" />
-          </svg>
-        </button>
+        <ThemeSwitch class="bar-theme" :compact="!xlAndUp" />
         <button
           class="chat-toggle"
           :class="{ active: chatStore.isOpen }"
@@ -109,6 +98,10 @@
         @click="drawer = false"
       />
     </v-list>
+    <div class="px-4 py-2 d-flex align-center justify-space-between">
+      <span class="drawer-stats-eyebrow">Mode</span>
+      <ThemeSwitch />
+    </div>
     <v-divider class="my-2 drawer-rule" />
     <!-- Drawer stats: codex-styled to match the desktop bar voice
          (italic small caps, gold ink) instead of Vuetify's chip chrome. -->
@@ -139,14 +132,13 @@ import { useDisplay } from 'vuetify'
 import { useStatsStore } from '@/stores/stats'
 import { useChatStore } from '@/stores/chat'
 import { useCountUp } from '@/composables/useCountUp'
-import { useTheme } from '@/composables/useTheme'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 
 const route = useRoute()
-const { mobile, smAndDown } = useDisplay()
+const { mobile, smAndDown, xlAndUp } = useDisplay()
 const statsStore = useStatsStore()
 const chatStore = useChatStore()
 const drawer = ref(false)
-const { theme, toggle: toggleTheme } = useTheme()
 
 // Count-up tickers on first paint so the AppBar's vital-signs trio
 // behaves the same as Scheduler's Vitae quire — readers' eyes land
@@ -201,6 +193,10 @@ const navLinks = [
 }
 
 /* Side-panel + chat toggles share size for visual balance */
+.bar-theme { margin: 0 6px; }
+/* Lexicon link + mode switch made the bar too tight for the stats trio below
+   1600 px; the drawer keeps them. */
+@media (max-width: 1600px) { .folio-stats { display: none !important; } }
 .panel-toggle, .chat-toggle {
   display: inline-flex;
   align-items: center;
