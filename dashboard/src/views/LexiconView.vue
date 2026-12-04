@@ -315,7 +315,7 @@ async function loadDetail(e: Entry) {
   detailError.value = false
   detail.value = null
   try {
-    const { data } = await api.get<Detail>(`/api/node/${e.id}`, { params: { limit: 40 } })
+    const { data } = await api.get<Detail>(`/api/node/${encodeURIComponent(e.id)}`, { params: { limit: 40 } })
     if (seq !== detailSeq) return
     detail.value = data
     if (entry.value && entry.value.id === e.id) entry.value.type = data.entity.entity_type || e.type
@@ -655,7 +655,9 @@ async function load() {
     loaded.value = true
     await nextTick()
     await initScene()
-    const want = typeof route.query.e === 'string' ? route.query.e : ''
+    // ?e= comes from a shared link: only an entity UUID may reach the API path
+    const qe = typeof route.query.e === 'string' ? route.query.e : ''
+    const want = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(qe) ? qe : ''
     if (want) {
       const i = nodes.value.findIndex(x => x.id === want)
       if (i >= 0) select(i)
