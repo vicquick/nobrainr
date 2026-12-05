@@ -3068,8 +3068,8 @@ async def get_entity_graph(entity_name: str, depth: int = 2, max_nodes: int = 20
         return result
 
 
-async def get_entity_memories(entity_id: str) -> list[dict]:
-    """Get all memories linked to an entity."""
+async def get_entity_memories(entity_id: str, limit: int | None = None) -> list[dict]:
+    """Get the memories linked to an entity, newest first; all of them unless ``limit`` is given."""
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -3080,8 +3080,10 @@ async def get_entity_memories(entity_id: str) -> list[dict]:
             JOIN entity_memories em ON em.memory_id = m.id
             WHERE em.entity_id = $1
             ORDER BY m.created_at DESC
+            LIMIT $2
             """,
             UUID(entity_id),
+            limit,
         )
         return [_row_to_dict(row) for row in rows]
 
@@ -4091,8 +4093,8 @@ async def get_entity_by_id(entity_id: str) -> dict | None:
         return _row_to_dict(row) if row else None
 
 
-async def get_entity_connections(entity_id: str) -> list[dict]:
-    """Get direct connections for an entity (for node detail panel)."""
+async def get_entity_connections(entity_id: str, limit: int | None = None) -> list[dict]:
+    """Get direct connections for an entity (for node detail panel), strongest first; all unless ``limit``."""
     pool = await get_pool()
     eid = UUID(entity_id)
     async with pool.acquire() as conn:
@@ -4109,10 +4111,29 @@ async def get_entity_connections(entity_id: str) -> list[dict]:
             WHERE (er.source_entity_id = $1 OR er.target_entity_id = $1)
               AND er.valid = true
             ORDER BY er.confidence DESC
+            LIMIT $2
+            """,
+            eid,
+            limit,
+        )
+        return [_row_to_dict(row) for row in rows]
+
+
+async def count_entity_links(entity_id: str) -> dict:
+    """Number of valid relations and linked memories of an entity (node detail with ``?limit=``)."""
+    pool = await get_pool()
+    eid = UUID(entity_id)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT
+              (SELECT count(*) FROM entity_relations
+                WHERE (source_entity_id = $1 OR target_entity_id = $1) AND valid = true) AS connections,
+              (SELECT count(*) FROM entity_memories WHERE entity_id = $1) AS memories
             """,
             eid,
         )
-        return [_row_to_dict(row) for row in rows]
+        return {"connections": row["connections"], "memories": row["memories"]}
 
 
 async def list_entities(

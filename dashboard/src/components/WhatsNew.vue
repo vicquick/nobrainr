@@ -74,13 +74,13 @@ onMounted(async () => {
   padding: 12px 14px;
   margin: 0 12px 8px;
   background:
-    linear-gradient(180deg, rgba(200, 169, 110, 0.06), rgba(200, 169, 110, 0.02));
+    linear-gradient(180deg, rgba(var(--cp-gold-rgb), 0.06), rgba(var(--cp-gold-rgb), 0.02));
   border: 1px solid var(--cp-rule);
   border-left: 2px solid var(--cp-gold);
   border-radius: 2px;
   text-decoration: none;
   color: inherit;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   transition:
     background var(--cp-dur-hover) var(--cp-ease),
     border-color var(--cp-dur-hover) var(--cp-ease),
@@ -89,7 +89,7 @@ onMounted(async () => {
 .cp-whatsnew:hover,
 .cp-whatsnew:focus-visible {
   background:
-    linear-gradient(180deg, rgba(200, 169, 110, 0.10), rgba(200, 169, 110, 0.04));
+    linear-gradient(180deg, rgba(var(--cp-gold-rgb), 0.10), rgba(var(--cp-gold-rgb), 0.04));
   border-left-color: var(--cp-gold-bright);
   transform: translateY(-1px);
 }

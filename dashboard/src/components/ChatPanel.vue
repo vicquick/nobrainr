@@ -485,10 +485,10 @@ watch(
 
 <style scoped>
 .chat-panel {
-  background: linear-gradient(180deg, #14110a 0%, #0e0b06 100%) !important;
-  border-left: 1px solid rgba(200, 169, 110, 0.18) !important;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
-  color: rgba(238, 224, 196, 0.94);
+  background: linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%) !important;
+  border-left: 1px solid rgba(var(--cp-gold-rgb), 0.18) !important;
+  font-family: var(--cp-font-body);
+  color: rgba(var(--cp-ink-rgb), 0.94);
 }
 .chat-panel-mobile {
   width: 100% !important;
@@ -503,16 +503,16 @@ watch(
   .chat-panel:not(.chat-panel-mobile) { width: 380px !important; }
 }
 .chat-header {
-  border-bottom: 1px solid rgba(200, 169, 110, 0.18);
-  background: rgba(200, 169, 110, 0.03);
+  border-bottom: 1px solid rgba(var(--cp-gold-rgb), 0.18);
+  background: rgba(var(--cp-gold-rgb), 0.03);
   min-height: 52px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .chat-header :deep(.text-subtitle-2) {
-  font-family: Georgia, serif !important;
+  font-family: var(--cp-font-body);
   font-style: italic;
   letter-spacing: 0.08em;
-  color: #c8a96e !important;
+  color: var(--cp-gold) !important;
   font-size: 13px !important;
 }
 .messages-area {
@@ -527,19 +527,19 @@ watch(
   align-items: center;
   justify-content: center;
   flex: 1;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   opacity: 1;
 }
 .empty-state :deep(.v-icon) {
-  color: #c8a96e !important;
+  color: var(--cp-gold) !important;
   opacity: 0.4;
 }
 .message-bubble {
   max-width: 92%;
   padding: 12px 16px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 14px;
   line-height: 1.65;
   word-break: break-word;
@@ -547,20 +547,20 @@ watch(
 }
 .message-bubble.user {
   align-self: flex-end;
-  background: rgba(200, 169, 110, 0.08);
-  border-color: rgba(200, 169, 110, 0.25);
-  border-left: 2px solid #c8a96e;
-  color: rgba(238, 224, 196, 0.96);
+  background: rgba(var(--cp-gold-rgb), 0.08);
+  border-color: rgba(var(--cp-gold-rgb), 0.25);
+  border-left: 2px solid var(--cp-gold);
+  color: rgba(var(--cp-ink-rgb), 0.96);
 }
 .message-bubble.assistant {
   align-self: flex-start;
-  background: rgba(200, 169, 110, 0.03);
-  border-color: rgba(200, 169, 110, 0.15);
-  color: rgba(238, 224, 196, 0.92);
+  background: rgba(var(--cp-gold-rgb), 0.03);
+  border-color: rgba(var(--cp-gold-rgb), 0.15);
+  color: rgba(var(--cp-ink-rgb), 0.92);
 }
 .message-content {
   white-space: pre-wrap;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .speak-btn {
   opacity: 0.3;
@@ -583,20 +583,20 @@ watch(
   50% { opacity: 1; }
 }
 .sources-section {
-  border-top: 1px dotted rgba(200, 169, 110, 0.25);
+  border-top: 1px dotted rgba(var(--cp-gold-rgb), 0.25);
   padding-top: 8px;
   margin-top: 6px;
 }
 .sources-toggle {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.05em;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   cursor: pointer;
   user-select: none;
 }
-.sources-toggle:hover { color: #c8a96e; }
+.sources-toggle:hover { color: var(--cp-gold); }
 .sources-list {
   display: flex;
   flex-direction: column;
@@ -607,16 +607,16 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
-  color: rgba(238, 224, 196, 0.7);
+  color: rgba(var(--cp-ink-rgb), 0.7);
   cursor: pointer;
   padding: 3px 6px;
 }
 .source-entity:hover {
-  background: rgba(200, 169, 110, 0.08);
-  color: rgba(238, 224, 196, 0.95);
+  background: rgba(var(--cp-gold-rgb), 0.08);
+  color: rgba(var(--cp-ink-rgb), 0.95);
 }
 .entity-type-dot {
   width: 6px;
@@ -624,20 +624,20 @@ watch(
   flex-shrink: 0;
 }
 .source-memory {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 11px;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   padding: 3px 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-left: 1px dotted rgba(200, 169, 110, 0.18);
+  border-left: 1px dotted rgba(var(--cp-gold-rgb), 0.18);
   padding-left: 8px;
   font-style: italic;
 }
 .chat-input {
-  border-top: 1px solid rgba(200, 169, 110, 0.18);
-  background: rgba(200, 169, 110, 0.03);
+  border-top: 1px solid rgba(var(--cp-gold-rgb), 0.18);
+  background: rgba(var(--cp-gold-rgb), 0.03);
 }
 .mic-recording {
   animation: pulse-recording 1.2s ease-in-out infinite;

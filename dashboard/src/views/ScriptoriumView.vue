@@ -224,12 +224,11 @@ onUnmounted(() => {
 
 <style scoped>
 .scr-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 32px 24px 80px;
   min-height: 100vh;
@@ -259,7 +258,7 @@ onUnmounted(() => {
 .live-pulse.active { opacity: 1; }
 .live-cd { font-size: 10px; letter-spacing: 0.14em; color: var(--cp-ink-mute); font-style: italic; }
 .scr-title {
-  font-family: Georgia, serif; font-size: clamp(34px, 4.5vw, 48px);
+  font-family: var(--cp-font-body); font-size: clamp(34px, 4.5vw, 48px);
   font-weight: 400; letter-spacing: 0.02em; margin: 0 0 4px; color: var(--cp-ink);
 }
 .scr-tagline {
@@ -276,7 +275,7 @@ onUnmounted(() => {
   padding-bottom: 8px; margin-bottom: 4px;
 }
 .quire-numeral {
-  font-family: Georgia, serif; font-size: 28px; color: var(--cp-gold);
+  font-family: var(--cp-font-body); font-size: 28px; color: var(--cp-gold);
   font-weight: 300; text-align: right; font-style: italic;
 }
 .quire-title {
@@ -324,12 +323,12 @@ onUnmounted(() => {
 .desk-task.muted { color: var(--cp-ink-mute); font-style: italic; }
 .desk-foot { display: flex; align-items: baseline; gap: 10px; }
 .desk-sig {
-  font-size: 10px; letter-spacing: 0.14em; color: rgba(238, 224, 196, 0.38);
+  font-size: 10px; letter-spacing: 0.14em; color: rgba(var(--cp-ink-rgb), 0.38);
 }
 .desk-caveat {
   font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase;
-  font-style: italic; color: rgba(200, 169, 110, 0.5);
-  border-bottom: 1px dotted rgba(200, 169, 110, 0.35); cursor: help;
+  font-style: italic; color: rgba(var(--cp-gold-rgb), 0.5);
+  border-bottom: 1px dotted rgba(var(--cp-gold-rgb), 0.35); cursor: help;
 }
 
 /* ── states ───────────────────────────────────────────── */

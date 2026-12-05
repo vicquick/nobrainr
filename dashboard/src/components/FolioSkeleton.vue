@@ -84,7 +84,7 @@ withDefaults(defineProps<{
   align-items: center;
   gap: 12px;
   margin: 4px 0 0;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.05em;

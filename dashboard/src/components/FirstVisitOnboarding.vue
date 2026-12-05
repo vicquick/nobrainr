@@ -90,7 +90,8 @@ const ORNAMENTS = ['❦', '✦', '⸻']
 const EYEBROWS = ['Codex · I.', 'Codex · II.', 'Codex · III.']
 
 // Only hide FAB on true detail/sub-pages (thread detail view)
-const DEEP_ROUTES = new Set(['thread-detail'])
+// lexicon: its own corner controls sit where the FAB would
+const DEEP_ROUTES = new Set(['thread-detail', 'lexicon'])
 
 const route = useRoute()
 const visible = ref(false)
@@ -161,12 +162,12 @@ onMounted(() => {
   z-index: 200;
   display: grid;
   place-items: center;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .onboarding-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(8, 6, 2, 0.62);
+  background: rgba(var(--cp-paper-deep-rgb), 0.62);
   backdrop-filter: blur(6px);
 }
 
@@ -176,7 +177,7 @@ onMounted(() => {
   width: min(440px, 92vw);
   padding: 36px 32px 28px;
   background:
-    radial-gradient(900px 600px at 50% 0%, rgba(200, 169, 110, 0.05), transparent 60%),
+    radial-gradient(900px 600px at 50% 0%, rgba(var(--cp-gold-rgb), 0.05), transparent 60%),
     linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%);
   border: 1px solid var(--cp-rule);
   border-radius: 4px;
@@ -213,7 +214,7 @@ onMounted(() => {
 .onboarding-close:hover {
   color: var(--cp-ink);
   border-color: var(--cp-rule);
-  background: rgba(200, 169, 110, 0.05);
+  background: rgba(var(--cp-gold-rgb), 0.05);
 }
 .onboarding-close:focus-visible {
   box-shadow: var(--cp-focus-ring);
@@ -262,7 +263,7 @@ onMounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: rgba(200, 169, 110, 0.20);
+  background: rgba(var(--cp-gold-rgb), 0.20);
   transition: background var(--cp-dur-hover) var(--cp-ease);
 }
 .onboarding-pip.active { background: var(--cp-gold); }
@@ -295,7 +296,7 @@ onMounted(() => {
   border-color: var(--cp-gold-soft);
 }
 .onboarding-next:hover {
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   color: var(--cp-gold-bright);
   border-color: var(--cp-gold-bright);
 }
@@ -311,14 +312,14 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(14, 11, 6, 0.82);
-  border: 1px solid rgba(200, 169, 110, 0.22);
+  background: rgba(var(--cp-paper-deep-rgb), 0.82);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.22);
   border-radius: 50%;
   cursor: pointer;
   padding: 0;
   box-shadow:
     0 2px 12px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(200, 169, 110, 0.04) inset;
+    0 0 0 1px rgba(var(--cp-gold-rgb), 0.04) inset;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   transition:
@@ -328,12 +329,12 @@ onMounted(() => {
     transform var(--cp-dur-hover) var(--cp-ease-decel);
 }
 .codex-fab:hover {
-  border-color: rgba(200, 169, 110, 0.50);
-  background: rgba(18, 14, 8, 0.92);
+  border-color: rgba(var(--cp-gold-rgb), 0.50);
+  background: rgba(var(--cp-paper-deep-rgb), 0.92);
   box-shadow:
     0 4px 20px rgba(0, 0, 0, 0.55),
-    0 0 16px rgba(200, 169, 110, 0.10),
-    0 0 0 1px rgba(200, 169, 110, 0.08) inset;
+    0 0 16px rgba(var(--cp-gold-rgb), 0.10),
+    0 0 0 1px rgba(var(--cp-gold-rgb), 0.08) inset;
   transform: translateY(-1px);
 }
 .codex-fab:focus-visible {
@@ -347,15 +348,15 @@ onMounted(() => {
 
 .codex-fab-ornament {
   font-size: 18px;
-  color: rgba(200, 169, 110, 0.55);
+  color: rgba(var(--cp-gold-rgb), 0.55);
   line-height: 1;
   display: block;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   transition: color var(--cp-dur-hover) var(--cp-ease);
   user-select: none;
 }
 .codex-fab:hover .codex-fab-ornament {
-  color: rgba(200, 169, 110, 0.85);
+  color: rgba(var(--cp-gold-rgb), 0.85);
 }
 
 /* ── Shell fade transition ───────────────────────────────────── */

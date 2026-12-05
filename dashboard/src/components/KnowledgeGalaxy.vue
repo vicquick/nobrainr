@@ -818,7 +818,7 @@ watch(colorMode, () => {
   display: flex;
   gap: 2px;
   color: var(--cp-ink-mute);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .galaxy-top-right .v-btn { color: var(--cp-ink-mute); }
 .galaxy-top-right .v-btn:hover { color: var(--cp-gold); }
@@ -832,7 +832,7 @@ watch(colorMode, () => {
   flex-direction: column;
   align-items: flex-start;
   pointer-events: auto;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 
 .galaxy-point-count {
@@ -855,7 +855,7 @@ watch(colorMode, () => {
   cursor: pointer;
   max-height: 300px;
   overflow-y: auto;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 
 .galaxy-legend-item {
@@ -889,15 +889,15 @@ watch(colorMode, () => {
   position: absolute;
   z-index: 20;
   background:
-    radial-gradient(400px 300px at 50% 0%, rgba(200, 169, 110, 0.06), transparent 70%),
-    linear-gradient(180deg, rgba(20, 17, 10, 0.94), rgba(14, 11, 6, 0.94));
+    radial-gradient(400px 300px at 50% 0%, rgba(var(--cp-gold-rgb), 0.06), transparent 70%),
+    linear-gradient(180deg, rgba(var(--cp-paper-rgb), 0.94), rgba(var(--cp-paper-deep-rgb), 0.94));
   border: 1px solid var(--cp-rule);
   border-radius: 2px;
   padding: 8px 12px;
   pointer-events: none;
   max-width: 280px;
   backdrop-filter: blur(8px);
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -932,14 +932,14 @@ watch(colorMode, () => {
   width: 320px;
   z-index: 15;
   background:
-    radial-gradient(700px 500px at 50% 0%, rgba(200, 169, 110, 0.05), transparent 65%),
+    radial-gradient(700px 500px at 50% 0%, rgba(var(--cp-gold-rgb), 0.05), transparent 65%),
     linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%);
   border: 1px solid var(--cp-rule);
   border-radius: 4px;
   padding: 16px;
   backdrop-filter: blur(12px);
   overflow-y: auto;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.5);
 }
 
@@ -965,7 +965,7 @@ watch(colorMode, () => {
 }
 
 .galaxy-detail-content {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   line-height: 1.55;
   color: var(--cp-ink);
@@ -983,7 +983,7 @@ watch(colorMode, () => {
   gap: 14px;
   background: #000000;
   z-index: 10;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 
 .galaxy-loading-ornament {

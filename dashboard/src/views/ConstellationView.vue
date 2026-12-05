@@ -1,5 +1,5 @@
 <template>
-  <div class="constellarium" :class="{ ready }">
+  <div class="constellarium codex-island" :class="{ ready }">
     <div ref="canvasHost" class="cosmos-host" />
 
     <p v-if="webglMissing" class="webgl-note">
@@ -755,8 +755,8 @@ onUnmounted(() => { destroyed = true; teardown() })
   height: calc(100vh - 64px);
   overflow: hidden;
   background: #0a0805;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
-  color: rgba(238, 224, 196, 0.94);
+  font-family: var(--cp-font-body);
+  color: rgba(var(--cp-ink-rgb), 0.94);
 }
 .cosmos-host { position: absolute; inset: 0; }
 .cosmos-host :deep(canvas) { display: block; }
@@ -765,19 +765,19 @@ onUnmounted(() => { destroyed = true; teardown() })
   position: absolute; top: 22px; left: 28px; z-index: 2; pointer-events: none;
 }
 .plate-kicker {
-  font-size: 9px; letter-spacing: 0.28em; color: #c8a96e;
+  font-size: 9px; letter-spacing: 0.28em; color: var(--cp-gold);
   margin: 0 0 4px; font-style: italic;
 }
 .plate-title {
   font-size: clamp(22px, 3vw, 30px); font-weight: 400; margin: 0 0 6px;
 }
-.plate-stats { font-size: 11.5px; color: rgba(238, 224, 196, 0.55); margin: 0; pointer-events: auto; }
-.plate-stats em { color: #c8a96e; font-style: normal; }
-.sep { margin: 0 7px; color: rgba(200, 169, 110, 0.4); }
+.plate-stats { font-size: 11.5px; color: rgba(var(--cp-ink-rgb), 0.55); margin: 0; pointer-events: auto; }
+.plate-stats em { color: var(--cp-gold); font-style: normal; }
+.sep { margin: 0 7px; color: rgba(var(--cp-gold-rgb), 0.4); }
 .plate-act {
-  background: none; border: none; color: #c8a96e; cursor: pointer;
+  background: none; border: none; color: var(--cp-gold); cursor: pointer;
   font: inherit; font-style: italic; padding: 0;
-  border-bottom: 1px dotted rgba(200, 169, 110, 0.4);
+  border-bottom: 1px dotted rgba(var(--cp-gold-rgb), 0.4);
 }
 .plate-act:hover { color: #e2bd7a; }
 .plate-act.active { border-bottom-style: solid; }
@@ -786,57 +786,57 @@ onUnmounted(() => { destroyed = true; teardown() })
 
 .forces {
   position: absolute; top: 118px; left: 28px; z-index: 3;
-  background: rgba(14, 11, 6, 0.92);
-  border: 1px solid rgba(200, 169, 110, 0.18);
+  background: rgba(var(--cp-paper-deep-rgb), 0.92);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.18);
   padding: 14px 16px; width: 248px;
   backdrop-filter: blur(6px);
 }
 .forces-head {
   font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
-  color: #c8a96e; margin: 0 0 10px; font-style: italic;
+  color: var(--cp-gold); margin: 0 0 10px; font-style: italic;
 }
 .force-row {
   display: grid; grid-template-columns: 84px 1fr 34px; align-items: center;
   gap: 8px; font-size: 11px; margin-bottom: 8px;
-  color: rgba(238, 224, 196, 0.7);
+  color: rgba(var(--cp-ink-rgb), 0.7);
 }
-.force-row em { font-style: normal; color: #c8a96e; text-align: right; }
-.force-row input[type='range'] { accent-color: #c8a96e; }
+.force-row em { font-style: normal; color: var(--cp-gold); text-align: right; }
+.force-row input[type='range'] { accent-color: var(--cp-gold); }
 
 .seek { position: absolute; top: 26px; right: 28px; z-index: 2; }
 .seek-input {
-  background: rgba(14, 11, 6, 0.85);
-  border: 1px solid rgba(200, 169, 110, 0.25);
-  color: rgba(238, 224, 196, 0.94);
+  background: rgba(var(--cp-paper-deep-rgb), 0.85);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.25);
+  color: rgba(var(--cp-ink-rgb), 0.94);
   padding: 7px 12px; width: 190px;
   font: inherit; font-size: 12px; font-style: italic; outline: none;
 }
-.seek-input:focus { border-color: rgba(200, 169, 110, 0.6); }
-.seek-input::placeholder { color: rgba(238, 224, 196, 0.35); }
+.seek-input:focus { border-color: rgba(var(--cp-gold-rgb), 0.6); }
+.seek-input::placeholder { color: rgba(var(--cp-ink-rgb), 0.35); }
 
 .folio {
   position: absolute; bottom: 26px; right: 28px; z-index: 2;
-  background: rgba(14, 11, 6, 0.92);
-  border: 1px solid rgba(200, 169, 110, 0.22);
+  background: rgba(var(--cp-paper-deep-rgb), 0.92);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.22);
   padding: 14px 18px; max-width: 300px;
   backdrop-filter: blur(6px);
 }
 .folio-close {
   position: absolute; top: 6px; right: 9px;
   background: none; border: none; cursor: pointer;
-  color: rgba(238, 224, 196, 0.45); font-size: 15px; line-height: 1;
+  color: rgba(var(--cp-ink-rgb), 0.45); font-size: 15px; line-height: 1;
   font-family: inherit; padding: 2px;
 }
 .folio-close:hover { color: #e2bd7a; }
 .webgl-note {
   position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
-  color: rgba(238, 224, 196, 0.6); font-style: italic; font-size: 14px;
+  color: rgba(var(--cp-ink-rgb), 0.6); font-style: italic; font-size: 14px;
 }
 .folio-name { font-size: 15px; margin: 0 0 3px; color: #e2bd7a; }
-.folio-meta { font-size: 11px; color: rgba(238, 224, 196, 0.55); margin: 0 0 8px; font-style: italic; }
+.folio-meta { font-size: 11px; color: rgba(var(--cp-ink-rgb), 0.55); margin: 0 0 8px; font-style: italic; }
 .folio-link {
-  font-size: 11px; color: #c8a96e; text-decoration: none; font-style: italic;
-  border-bottom: 1px dotted rgba(200, 169, 110, 0.4);
+  font-size: 11px; color: var(--cp-gold); text-decoration: none; font-style: italic;
+  border-bottom: 1px dotted rgba(var(--cp-gold-rgb), 0.4);
 }
 .folio-link:hover { color: #e2bd7a; }
 
@@ -848,7 +848,7 @@ onUnmounted(() => { destroyed = true; teardown() })
 @media (max-width: 640px) {
   .plate {
     left: 0; right: 0; top: 0; padding: 12px 16px 26px;
-    background: linear-gradient(rgba(10, 8, 5, 0.94), rgba(10, 8, 5, 0.88) 80%, rgba(10, 8, 5, 0));
+    background: linear-gradient(rgba(var(--cp-paper-deep-rgb), 0.94), rgba(var(--cp-paper-deep-rgb), 0.88) 80%, rgba(var(--cp-paper-deep-rgb), 0));
   }
   .plate-title { font-size: 21px; margin-bottom: 2px; }
   .plate-stats { font-size: 12.5px; line-height: 1.2; }

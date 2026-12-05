@@ -321,14 +321,14 @@ loadCatalog()
 .catalog-scroll { overflow-y: auto; padding-bottom: 24px; }
 
 .lib-title-caps {
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   color: var(--cp-gold);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .lib-subtitle {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   color: var(--cp-ink-faint);
@@ -348,7 +348,7 @@ loadCatalog()
   padding-bottom: 3px;
 }
 .shelf-label {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 10px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -382,7 +382,7 @@ loadCatalog()
 }
 .spine-title {
   display: block;
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 13.5px;
   line-height: 1.35;
   color: var(--cp-ink);
@@ -401,16 +401,16 @@ loadCatalog()
 .catalog-skel { height: 34px; border-radius: 3px; }
 
 /* Empty catalog */
-.lib-empty-glyph { font-family: Georgia, serif; font-size: 32px; color: var(--cp-gold); opacity: 0.12; }
-.lib-empty-text { font-family: Georgia, serif; font-style: italic; font-size: 12px; color: var(--cp-ink-faint); max-width: 220px; margin: 8px auto 0; }
+.lib-empty-glyph { font-family: var(--cp-font-body); font-size: 32px; color: var(--cp-gold); opacity: 0.12; }
+.lib-empty-text { font-family: var(--cp-font-body); font-style: italic; font-size: 12px; color: var(--cp-ink-faint); max-width: 220px; margin: 8px auto 0; }
 
 /* ═══ Reading surface ═══ */
 .reader-panel { min-width: 0; }
 
 /* The desk (nothing open): centered inquiry */
-.desk-glyph { font-family: Georgia, serif; font-size: 40px; color: var(--cp-gold); opacity: 0.16; }
+.desk-glyph { font-family: var(--cp-font-body); font-size: 40px; color: var(--cp-gold); opacity: 0.16; }
 .desk-line {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   color: var(--cp-ink-mute);
@@ -432,7 +432,7 @@ loadCatalog()
   border: 0;
   border-bottom: 1px solid var(--cp-rule);
   padding: 6px 2px;
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 14px;
   color: var(--cp-ink);
   transition: border-color var(--cp-dur-hover) var(--cp-ease);
@@ -444,7 +444,7 @@ loadCatalog()
   border: 1px solid var(--cp-gold-faint);
   background: transparent;
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12px;
   letter-spacing: 0.1em;
   padding: 4px 14px;
@@ -460,7 +460,7 @@ loadCatalog()
 .annotation--desk { width: min(560px, 82%); }
 .annotation-rule { width: 42px; border-top: 1px solid var(--cp-gold-soft); margin-bottom: 8px; }
 .annotation-text {
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 13.5px;
   line-height: 1.65;
   color: var(--cp-ink);
@@ -472,7 +472,7 @@ loadCatalog()
   background: transparent;
   color: var(--cp-gold);
   font-size: 11px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   cursor: pointer;
   padding: 1px 4px;
   border-radius: 2px;
@@ -486,7 +486,7 @@ loadCatalog()
 
 /* Reader head */
 .reader-title {
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 19px;
   color: var(--cp-ink);
   line-height: 1.3;
@@ -528,14 +528,14 @@ loadCatalog()
   top: 4px;
   width: 36px;
   text-align: right;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 10.5px;
   color: var(--cp-gold-soft);
   letter-spacing: 0.06em;
   user-select: none;
 }
 .folio-text {
-  font-family: Georgia, Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 14px;
   line-height: 1.75;
   color: var(--cp-ink);

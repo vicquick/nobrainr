@@ -40,11 +40,11 @@
   background:
     linear-gradient(
       100deg,
-      rgba(200, 169, 110, 0.04) 0%,
-      rgba(200, 169, 110, 0.04) 35%,
-      rgba(200, 169, 110, 0.12) 50%,
-      rgba(200, 169, 110, 0.04) 65%,
-      rgba(200, 169, 110, 0.04) 100%
+      rgba(var(--cp-gold-rgb), 0.04) 0%,
+      rgba(var(--cp-gold-rgb), 0.04) 35%,
+      rgba(var(--cp-gold-rgb), 0.12) 50%,
+      rgba(var(--cp-gold-rgb), 0.04) 65%,
+      rgba(var(--cp-gold-rgb), 0.04) 100%
     );
   background-size: 250% 100%;
   background-repeat: no-repeat;
@@ -122,7 +122,7 @@
   left: 50%;
   transform: translate(-50%, 4px);
   padding: 4px 8px;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.02em;

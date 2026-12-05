@@ -36,11 +36,11 @@ const connection = useConnectionStore()
   width: min(640px, calc(100vw - 24px));
   display: flex; align-items: baseline; gap: 10px;
   padding: 10px 14px;
-  background: rgba(20, 17, 10, 0.96);
+  background: rgba(var(--cp-paper-rgb), 0.96);
   border: 1px solid var(--cp-gold-faint);
   border-left: 2px solid var(--cp-gold-soft);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  font-family: Georgia, serif; font-size: 13px; color: var(--cp-ink);
+  font-family: var(--cp-font-body); font-size: 13px; color: var(--cp-ink);
 }
 .conn-banner.down { border-left-color: #c47a6a; }
 .conn-mark { color: var(--cp-gold-soft); }

@@ -56,11 +56,11 @@ html, body, #app {
 
 .folio-app {
   background:
-    radial-gradient(1200px 800px at 20% 10%, rgba(200, 169, 110, 0.04), transparent 60%),
-    radial-gradient(900px 700px at 90% 90%, rgba(200, 169, 110, 0.03), transparent 60%),
-    linear-gradient(180deg, #0e0b06 0%, #14110a 100%) !important;
-  color: rgba(238, 224, 196, 0.94);
-  font-family: Georgia, 'Palatino Linotype', Palatino, 'Hoefler Text', serif;
+    radial-gradient(1200px 800px at 20% 10%, rgba(var(--cp-gold-rgb), 0.04), transparent 60%),
+    radial-gradient(900px 700px at 90% 90%, rgba(var(--cp-gold-rgb), 0.03), transparent 60%),
+    linear-gradient(180deg, var(--cp-paper-deep) 0%, var(--cp-paper) 100%) !important;
+  color: rgba(var(--cp-ink-rgb), 0.94);
+  font-family: var(--cp-font-body);
   max-width: 100vw;
   overflow-x: hidden;
 }
@@ -87,26 +87,26 @@ html, body, #app {
 
 /* Global scrollbar — gold thread on parchment */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: rgba(14, 11, 6, 0.3); }
+::-webkit-scrollbar-track { background: rgba(var(--cp-paper-deep-rgb), 0.3); }
 ::-webkit-scrollbar-thumb {
-  background: rgba(200, 169, 110, 0.2);
+  background: rgba(var(--cp-gold-rgb), 0.2);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(200, 169, 110, 0.4);
+  background: rgba(var(--cp-gold-rgb), 0.4);
   background-clip: padding-box;
   border: 2px solid transparent;
 }
 
 /* Selection — gold ink */
 ::selection {
-  background: rgba(200, 169, 110, 0.3);
-  color: rgba(238, 224, 196, 0.98);
+  background: rgba(var(--cp-gold-rgb), 0.3);
+  color: rgba(var(--cp-ink-rgb), 0.98);
 }
 
 /* Form controls — global tints */
 input, textarea, select {
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 </style>

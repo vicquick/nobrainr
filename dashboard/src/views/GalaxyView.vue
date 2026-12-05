@@ -1,5 +1,5 @@
 <template>
-  <div class="galaxy-view">
+  <div class="galaxy-view codex-island">
     <KnowledgeGalaxy />
   </div>
 </template>

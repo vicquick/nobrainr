@@ -843,50 +843,50 @@ function handleDelete() {
    on parchment, Georgia serif throughout, rules instead of cards. */
 .detail-card {
   background: transparent !important;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
-  color: rgba(238, 224, 196, 0.94);
+  font-family: var(--cp-font-body);
+  color: rgba(var(--cp-ink-rgb), 0.94);
 }
 .detail-card :deep(.v-card-title),
 .detail-card :deep(.v-tab) {
-  font-family: Georgia, serif !important;
+  font-family: var(--cp-font-body);
   letter-spacing: 0.04em;
 }
-.detail-card :deep(.v-tab--selected) { color: #c8a96e !important; }
+.detail-card :deep(.v-tab--selected) { color: var(--cp-gold) !important; }
 .detail-card :deep(.v-card) { background: transparent !important; }
 
 /* ── Details tab ── */
 .content-block {
-  background: rgba(200, 169, 110, 0.04);
-  border: 1px solid rgba(200, 169, 110, 0.18);
-  border-left: 2px solid #c8a96e;
+  background: rgba(var(--cp-gold-rgb), 0.04);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.18);
+  border-left: 2px solid var(--cp-gold);
   padding: 18px 22px;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 16px;
   line-height: 1.75;
   max-height: 540px;
   overflow-y: auto;
-  color: rgba(238, 224, 196, 0.94);
+  color: rgba(var(--cp-ink-rgb), 0.94);
 }
 
 /* .cp-prose moved to global tokens.css (also used by ThreadDetailView).
    See "Codex prose" section there for the rule body. */
 .stat-block {
   min-width: 100px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .stat-block :deep(.text-caption),
 .stat-block :deep(.text-medium-emphasis) {
   font-style: italic;
-  color: rgba(238, 224, 196, 0.55) !important;
+  color: rgba(var(--cp-ink-rgb), 0.55) !important;
   letter-spacing: 0.05em;
 }
 .fact-item {
-  background: rgba(200, 169, 110, 0.04);
-  border: 1px solid rgba(200, 169, 110, 0.18);
-  border-left: 2px solid rgba(200, 169, 110, 0.55);
-  font-family: Georgia, serif;
+  background: rgba(var(--cp-gold-rgb), 0.04);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.18);
+  border-left: 2px solid rgba(var(--cp-gold-rgb), 0.55);
+  font-family: var(--cp-font-body);
   font-size: 15px;
   line-height: 1.6;
   padding: 10px 14px;
@@ -895,17 +895,17 @@ function handleDelete() {
 /* ── Origin tab ── */
 .origin-header {
   padding: 12px 16px;
-  background: rgba(200, 169, 110, 0.05);
-  border: 1px solid rgba(200, 169, 110, 0.18);
-  font-family: Georgia, serif;
+  background: rgba(var(--cp-gold-rgb), 0.05);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.18);
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13.5px;
-  color: rgba(238, 224, 196, 0.7);
+  color: rgba(var(--cp-ink-rgb), 0.7);
 }
 .origin-prefix {
-  background: rgba(200, 169, 110, 0.06);
-  border: 1px solid rgba(200, 169, 110, 0.25);
-  font-family: Georgia, serif;
+  background: rgba(var(--cp-gold-rgb), 0.06);
+  border: 1px solid rgba(var(--cp-gold-rgb), 0.25);
+  font-family: var(--cp-font-body);
   font-style: italic;
 }
 
@@ -919,74 +919,74 @@ function handleDelete() {
 .msg-bubble {
   padding: 10px 14px;
   border: 1px solid transparent;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 
 .role-user {
-  background: rgba(200, 169, 110, 0.05);
-  border-color: rgba(200, 169, 110, 0.18);
-  border-left: 2px solid rgba(200, 169, 110, 0.55);
+  background: rgba(var(--cp-gold-rgb), 0.05);
+  border-color: rgba(var(--cp-gold-rgb), 0.18);
+  border-left: 2px solid rgba(var(--cp-gold-rgb), 0.55);
 }
 
 .role-assistant {
-  background: rgba(200, 169, 110, 0.02);
-  border-color: rgba(200, 169, 110, 0.1);
+  background: rgba(var(--cp-gold-rgb), 0.02);
+  border-color: rgba(var(--cp-gold-rgb), 0.1);
 }
 
 .window-highlight.msg-bubble {
-  border-color: #c8a96e !important;
-  background: rgba(200, 169, 110, 0.1) !important;
-  border-left: 2px solid #c8a96e !important;
+  border-color: var(--cp-gold) !important;
+  background: rgba(var(--cp-gold-rgb), 0.1) !important;
+  border-left: 2px solid var(--cp-gold) !important;
 }
 
 .msg-role-label {
   display: flex;
   align-items: center;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 10px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
   margin-bottom: 4px;
 }
 
 .window-highlight .msg-role-label {
-  color: #c8a96e;
+  color: var(--cp-gold);
 }
 
 .msg-content {
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 15px;
   line-height: 1.7;
-  color: rgba(238, 224, 196, 0.92);
+  color: rgba(var(--cp-ink-rgb), 0.92);
   margin: 0;
 }
 
 .tool-msg-details {
-  border: 1px dotted rgba(200, 169, 110, 0.18);
+  border: 1px dotted rgba(var(--cp-gold-rgb), 0.18);
   padding: 6px 10px;
-  background: rgba(200, 169, 110, 0.02);
-  font-family: Georgia, serif;
+  background: rgba(var(--cp-gold-rgb), 0.02);
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12.5px;
-  color: rgba(238, 224, 196, 0.55);
+  color: rgba(var(--cp-ink-rgb), 0.55);
 }
 
 .tool-content {
   max-height: 220px;
   overflow-y: auto;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13.5px;
-  color: rgba(238, 224, 196, 0.65);
+  color: rgba(var(--cp-ink-rgb), 0.65);
   font-style: italic;
 }
 
 .window-highlight.tool-msg-details {
-  border-color: rgba(200, 169, 110, 0.45);
-  background: rgba(200, 169, 110, 0.05);
+  border-color: rgba(var(--cp-gold-rgb), 0.45);
+  background: rgba(var(--cp-gold-rgb), 0.05);
 }
 
 /* Chunk reading pane */
@@ -998,44 +998,44 @@ function handleDelete() {
 
 .chunk-block {
   padding: 14px 18px;
-  border-left: 2px solid rgba(200, 169, 110, 0.18);
+  border-left: 2px solid rgba(var(--cp-gold-rgb), 0.18);
   margin-bottom: 0;
   transition: all 200ms;
 }
 
 .chunk-current {
-  border-left-color: #c8a96e !important;
-  background: rgba(200, 169, 110, 0.05);
+  border-left-color: var(--cp-gold) !important;
+  background: rgba(var(--cp-gold-rgb), 0.05);
 }
 
 .chunk-index-label {
   display: flex;
   align-items: center;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12.5px;
   letter-spacing: 0.15em;
   text-transform: uppercase;
-  color: rgba(238, 224, 196, 0.45);
+  color: rgba(var(--cp-ink-rgb), 0.45);
   margin-bottom: 6px;
 }
 
 .chunk-current .chunk-index-label {
-  color: #c8a96e;
+  color: var(--cp-gold);
 }
 
 .chunk-content {
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 16px;
   line-height: 1.75;
-  color: rgba(238, 224, 196, 0.85);
+  color: rgba(var(--cp-ink-rgb), 0.85);
   margin: 0;
 }
 
 .chunk-current .chunk-content {
-  color: rgba(238, 224, 196, 0.96);
+  color: rgba(var(--cp-ink-rgb), 0.96);
 }
 
 /* ── Codex polish utilities (replacing Vuetify chip defaults) ─────
@@ -1057,7 +1057,7 @@ function handleDelete() {
 /* Category lozenge — replaces v-chip color="primary" tonal */
 .cp-cat-lozenge {
   display: inline-block;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12.5px;
   letter-spacing: 0.14em;
@@ -1073,7 +1073,7 @@ function handleDelete() {
 .cp-tag-pill {
   display: inline-flex;
   align-items: center;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12.5px;
   letter-spacing: 0.04em;
@@ -1092,13 +1092,13 @@ function handleDelete() {
    color="amber-darken-2" tonal. Reads as a marginal annotation. */
 .cp-this-memory-mark {
   display: inline-block;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--cp-gold-bright);
-  background: rgba(200, 169, 110, 0.10);
+  background: rgba(var(--cp-gold-rgb), 0.10);
   border: 1px solid var(--cp-gold-faint);
   padding: 1px 7px;
   border-radius: 2px;
@@ -1109,7 +1109,7 @@ function handleDelete() {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 11.5px;
   letter-spacing: 0.04em;
   color: var(--cp-ink-mute);
@@ -1131,7 +1131,7 @@ function handleDelete() {
     radial-gradient(700px 400px at 50% 0%, rgba(196, 106, 106, 0.05), transparent 70%),
     linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%) !important;
   border: 1px solid var(--cp-rule) !important;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .cp-delete-eyebrow {
   margin: 0 0 8px;
@@ -1185,7 +1185,7 @@ function handleDelete() {
   margin: 8px 0 12px;
 }
 .cp-history-empty-headline {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   color: var(--cp-ink-mute);
   margin: 0 0 6px;
@@ -1204,7 +1204,7 @@ function handleDelete() {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .cp-history-folio {
   border-bottom: 1px dotted var(--cp-gold-faint);
@@ -1305,11 +1305,11 @@ function handleDelete() {
 .cp-history-content {
   margin: 0;
   padding: 14px 16px;
-  background: rgba(8, 6, 2, 0.35);
+  background: rgba(var(--cp-paper-deep-rgb), 0.35);
   border: 1px solid var(--cp-rule);
   border-left: 2px solid var(--cp-gold-soft);
   border-radius: 2px;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   font-size: 14.5px;
   line-height: 1.65;
   color: var(--cp-ink);

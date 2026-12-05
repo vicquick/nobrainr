@@ -323,15 +323,14 @@ onMounted(() => {
 
 <style scoped>
 .horarium-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
   --cp-good: #8aa96e;
   --cp-bad: #c47a6a;
   --cp-warn: #c89e6e;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 32px 24px 80px;
   min-height: 100vh;
@@ -369,7 +368,7 @@ onMounted(() => {
 .office-state.atrest .state-mark { color: var(--cp-gold-soft); }
 
 .horarium-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: clamp(34px, 4.5vw, 48px);
   font-weight: 400; letter-spacing: 0.02em;
   margin: 0 0 4px; color: var(--cp-ink);
@@ -389,17 +388,17 @@ onMounted(() => {
   border-bottom: 1px solid var(--cp-gold-faint);
 }
 .quire-numeral {
-  font-family: Georgia, serif; font-size: 28px;
+  font-family: var(--cp-font-body); font-size: 28px;
   color: var(--cp-gold); font-weight: 300;
   text-align: right; font-style: italic;
 }
 .quire-title {
-  font-family: Georgia, serif; font-size: 18px;
+  font-family: var(--cp-font-body); font-size: 18px;
   font-style: italic; color: var(--cp-ink);
   letter-spacing: 0.03em;
 }
 .quire-flag {
-  font-family: Georgia, serif; font-style: italic;
+  font-family: var(--cp-font-body); font-style: italic;
   color: var(--cp-ink-mute); font-size: 13px;
 }
 
@@ -409,7 +408,7 @@ onMounted(() => {
   background: transparent;
   border: 1px solid var(--cp-gold-soft);
   color: var(--cp-gold);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 12px;
   letter-spacing: 0.1em;
@@ -418,7 +417,7 @@ onMounted(() => {
   transition: all 200ms;
 }
 .folio-button:hover:not(:disabled) {
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   border-color: var(--cp-gold);
 }
 .folio-button:disabled { opacity: 0.5; cursor: wait; }
@@ -475,7 +474,7 @@ onMounted(() => {
 .progress-head {
   display: flex; justify-content: space-between;
   align-items: baseline; margin-bottom: 8px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .progress-label {
   font-size: 13px; color: var(--cp-ink-mute);
@@ -492,7 +491,7 @@ onMounted(() => {
 
 .folio-progress {
   height: 5px;
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   border-top: 1px solid var(--cp-gold-faint);
   border-bottom: 1px solid var(--cp-gold-faint);
   overflow: hidden;
@@ -506,7 +505,7 @@ onMounted(() => {
   background: linear-gradient(90deg, rgba(138, 169, 110, 0.5), var(--cp-good));
 }
 .progress-tail {
-  font-family: Georgia, serif; font-style: italic;
+  font-family: var(--cp-font-body); font-style: italic;
   font-size: 12px; color: var(--cp-ink-mute);
   margin: 6px 0 0;
 }
@@ -514,7 +513,7 @@ onMounted(() => {
 
 .alert-line {
   margin: 0 64px;
-  font-family: Georgia, serif; font-style: italic;
+  font-family: var(--cp-font-body); font-style: italic;
   font-size: 13px; color: var(--cp-warn);
   padding: 8px 0;
 }
@@ -525,12 +524,12 @@ onMounted(() => {
 .office-table {
   width: 100%;
   border-collapse: collapse;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   margin-top: 4px;
 }
 .office-table thead th {
   text-align: left;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 10px;
   letter-spacing: 0.2em;
@@ -546,17 +545,17 @@ onMounted(() => {
     background var(--cp-dur-hover) var(--cp-ease),
     box-shadow var(--cp-dur-hover) var(--cp-ease);
 }
-.office-row:hover { background: rgba(200, 169, 110, 0.04); }
+.office-row:hover { background: rgba(var(--cp-gold-rgb), 0.04); }
 .office-row-clickable { cursor: pointer; }
 .office-row-clickable:hover {
-  background: rgba(200, 169, 110, 0.06);
+  background: rgba(var(--cp-gold-rgb), 0.06);
   box-shadow: inset 2px 0 0 var(--cp-gold-soft);
 }
 .office-row-clickable:focus-visible {
   outline: none;
   box-shadow:
     inset 2px 0 0 var(--cp-gold-bright),
-    0 0 0 2px rgba(200, 169, 110, 0.45);
+    0 0 0 2px rgba(var(--cp-gold-rgb), 0.45);
 }
 .office-row td {
   padding: 12px;
@@ -567,7 +566,7 @@ onMounted(() => {
 .office-row td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 
 .task-name {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   letter-spacing: 0.02em;
   margin-right: 12px;
 }
@@ -577,12 +576,12 @@ onMounted(() => {
   text-transform: uppercase;
   font-style: italic;
   padding: 2px 6px;
-  background: rgba(200, 169, 110, 0.08);
+  background: rgba(var(--cp-gold-rgb), 0.08);
   color: var(--cp-ink-mute);
 }
 .task-type.type-llm { color: var(--cp-warn); background: rgba(200, 158, 110, 0.1); }
 .task-type.type-sql { color: var(--cp-good); background: rgba(138, 169, 110, 0.1); }
-.task-type.type-system { color: var(--cp-gold); background: rgba(200, 169, 110, 0.1); }
+.task-type.type-system { color: var(--cp-gold); background: rgba(var(--cp-gold-rgb), 0.1); }
 
 .task-cadence, .task-last {
   font-style: italic;
@@ -605,7 +604,7 @@ onMounted(() => {
   padding: 8px 12px;
   border-bottom: 1px dotted var(--cp-gold-faint);
   align-items: baseline;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .event-type {
   font-size: 10px;

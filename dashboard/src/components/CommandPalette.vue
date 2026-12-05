@@ -394,12 +394,12 @@ onUnmounted(() => {
   align-items: start;
   justify-items: center;
   padding-top: 12vh;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
 }
 .cp-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(8, 6, 2, 0.62);
+  background: rgba(var(--cp-paper-deep-rgb), 0.62);
   backdrop-filter: blur(8px);
 }
 
@@ -410,7 +410,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(1100px 700px at 50% 0%, rgba(200, 169, 110, 0.06), transparent 65%),
+    radial-gradient(1100px 700px at 50% 0%, rgba(var(--cp-gold-rgb), 0.06), transparent 65%),
     linear-gradient(180deg, var(--cp-paper) 0%, var(--cp-paper-deep) 100%);
   border: 1px solid var(--cp-rule);
   border-radius: 4px;
@@ -632,7 +632,7 @@ onUnmounted(() => {
   gap: 14px;
   padding: 8px 18px;
   border-top: 1px solid var(--cp-rule);
-  background: rgba(8, 6, 2, 0.3);
+  background: rgba(var(--cp-paper-deep-rgb), 0.3);
   font-style: italic;
   font-size: 12.5px;
   color: var(--cp-ink-mute);

@@ -322,25 +322,23 @@ onMounted(() => {
 
 <style scoped>
 :root {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  --cp-bg: rgba(18, 14, 8, 0.4);
-  --cp-bg-deep: rgba(14, 11, 6, 0.55);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  --cp-bg: rgba(var(--cp-paper-deep-rgb), 0.4);
+  --cp-bg-deep: rgba(var(--cp-paper-deep-rgb), 0.55);
 }
 
 .ins-page {
-  --cp-gold: #c8a96e;
-  --cp-gold-soft: rgba(200, 169, 110, 0.45);
-  --cp-gold-faint: rgba(200, 169, 110, 0.18);
-  --cp-ink: rgba(238, 224, 196, 0.94);
-  --cp-ink-mute: rgba(238, 224, 196, 0.55);
-  --cp-bg: rgba(18, 14, 8, 0.4);
-  --cp-bg-deep: rgba(14, 11, 6, 0.55);
+  --cp-gold-soft: rgba(var(--cp-gold-rgb), 0.45);
+  --cp-gold-faint: rgba(var(--cp-gold-rgb), 0.18);
+  --cp-ink: rgba(var(--cp-ink-rgb), 0.94);
+  --cp-ink-mute: rgba(var(--cp-ink-rgb), 0.55);
+  --cp-bg: rgba(var(--cp-paper-deep-rgb), 0.4);
+  --cp-bg-deep: rgba(var(--cp-paper-deep-rgb), 0.55);
   min-height: 100vh;
-  font-family: Georgia, 'Palatino Linotype', Palatino, serif;
+  font-family: var(--cp-font-body);
   color: var(--cp-ink);
   padding: 32px 24px 80px;
 }
@@ -387,14 +385,14 @@ onMounted(() => {
 }
 .folio-label {
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--cp-gold);
   font-size: 10px;
 }
 .ins-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: clamp(36px, 5vw, 56px);
   font-weight: 400;
   letter-spacing: 0.02em;
@@ -408,7 +406,7 @@ onMounted(() => {
   color: var(--cp-ink-mute);
   font-size: 14px;
   margin: 0 0 16px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 
 /* CONTROLS */
@@ -434,7 +432,7 @@ onMounted(() => {
   color: var(--cp-ink-mute);
 }
 .folio-pill {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 12px;
   padding: 4px 12px;
   background: transparent;
@@ -456,7 +454,7 @@ onMounted(() => {
   accent-color: var(--cp-gold);
 }
 .ctl-value {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   color: var(--cp-gold);
   font-size: 13px;
@@ -490,7 +488,7 @@ onMounted(() => {
 .frontispiece-numeral {
   display: block;
   font-size: 48px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-weight: 300;
   color: var(--cp-gold);
   line-height: 1;
@@ -512,7 +510,7 @@ onMounted(() => {
   font-style: italic;
 }
 .frontispiece-kicker {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 13px;
   letter-spacing: 0.06em;
@@ -525,7 +523,7 @@ onMounted(() => {
   line-height: 1.65;
   color: var(--cp-ink);
   margin: 0 0 14px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .frontispiece-meta {
   font-size: 12px;
@@ -562,11 +560,11 @@ onMounted(() => {
   transition: all 150ms;
 }
 .folio-entry:hover {
-  background: rgba(200, 169, 110, 0.04);
+  background: rgba(var(--cp-gold-rgb), 0.04);
   padding-left: 14px;
 }
 .entry-numeral {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 18px;
   color: var(--cp-gold);
   font-style: italic;
@@ -576,7 +574,7 @@ onMounted(() => {
   letter-spacing: 0.05em;
 }
 .entry-kicker {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -589,7 +587,7 @@ onMounted(() => {
   line-height: 1.65;
   margin: 0 0 8px;
   color: var(--cp-ink);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .entry-meta {
   font-size: 12px;
@@ -608,7 +606,7 @@ onMounted(() => {
   padding: 48px 0;
   color: var(--cp-ink-mute);
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .dotty { letter-spacing: 0.5em; color: var(--cp-gold-soft); }
 
@@ -616,7 +614,7 @@ onMounted(() => {
 .folio-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(8, 6, 3, 0.85);
+  background: rgba(var(--cp-paper-deep-rgb), 0.85);
   backdrop-filter: blur(4px);
   z-index: 9999;
   display: flex;
@@ -628,12 +626,12 @@ onMounted(() => {
 .folio-page {
   max-width: 720px;
   width: 100%;
-  background: linear-gradient(180deg, rgba(28, 22, 13, 0.98), rgba(18, 14, 8, 0.98));
+  background: linear-gradient(180deg, rgba(var(--cp-paper-raised-rgb), 0.98), rgba(var(--cp-paper-deep-rgb), 0.98));
   border: 1px solid var(--cp-gold-faint);
   border-top: 3px solid var(--cp-gold);
   padding: 0;
   box-shadow: 0 40px 80px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--cp-gold-faint);
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   animation: page-rise 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes page-rise {
@@ -664,7 +662,7 @@ onMounted(() => {
   width: 30px;
   height: 30px;
   cursor: pointer;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   line-height: 1;
   transition: all 150ms;
 }
@@ -676,7 +674,7 @@ onMounted(() => {
   color: var(--cp-ink);
   margin: 0 0 24px;
   white-space: pre-wrap;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .page-meta-row {
   display: flex;
@@ -700,7 +698,7 @@ onMounted(() => {
   font-style: italic;
 }
 .meta-chip.primary {
-  background: rgba(200, 169, 110, 0.18);
+  background: rgba(var(--cp-gold-rgb), 0.18);
   color: var(--cp-gold);
   border: 1px solid var(--cp-gold-soft);
 }
@@ -709,7 +707,7 @@ onMounted(() => {
   color: var(--cp-ink-mute);
   font-size: 13px;
   margin: 0 0 16px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .page-source strong { color: var(--cp-gold); font-style: normal; }
 .page-divider {
@@ -719,7 +717,7 @@ onMounted(() => {
   letter-spacing: 0.5em;
 }
 .page-section-title {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-size: 13px;
   font-weight: 400;
   letter-spacing: 0.18em;
@@ -742,12 +740,12 @@ onMounted(() => {
   align-items: center;
 }
 .related-entry:hover {
-  background: rgba(200, 169, 110, 0.05);
+  background: rgba(var(--cp-gold-rgb), 0.05);
   padding-left: 12px;
 }
 .related-entry:last-child { border-bottom: none; }
 .related-numeral {
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
   font-style: italic;
   color: var(--cp-gold-soft);
   text-align: right;
@@ -758,7 +756,7 @@ onMounted(() => {
   line-height: 1.55;
   color: var(--cp-ink);
   margin: 0 0 4px;
-  font-family: Georgia, serif;
+  font-family: var(--cp-font-body);
 }
 .related-meta {
   font-size: 11px;
