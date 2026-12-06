@@ -324,10 +324,27 @@ def _sanitize_crawled_text(text: str) -> tuple[str, list[str]]:
 
 
 # ──────────────────────────────────────────────
+# Aliasnamen (nobrainr#198, Retro 06.12.2026 #9: 18 Fehlrufe mit falschem Feldnamen)
+# ──────────────────────────────────────────────
+class _AliasKonflikt(ValueError):
+    pass
+
+
+def _alias(name: str, wert, alias: str, alias_wert):
+    """Original oder Alias; beide mit verschiedenen Werten = Fehler (nie raten)."""
+    if alias_wert is None:
+        return wert
+    if wert is not None and wert != alias_wert:
+        raise _AliasKonflikt(
+            f"'{name}' und Alias '{alias}' mit verschiedenen Werten — nur eins angeben")
+    return alias_wert
+
+
+# ──────────────────────────────────────────────
 # Tool: session_brief (C1, 2026-07-14) — system delivers, agent doesn't search
 # ──────────────────────────────────────────────
 @mcp.tool()
-async def session_brief(task: str, limit: int = 5) -> dict:
+async def session_brief(task: str | None = None, limit: int = 5) -> dict:
     """Get pre-thought, trust-filtered context cards for a task — call this ONCE
     at the start of work instead of running several memory_search calls.
 
@@ -338,7 +355,8 @@ async def session_brief(task: str, limit: int = 5) -> dict:
     already excluded — what you get is what's current and trusted.
 
     Args:
-        task: What you're about to work on (a phrase or sentence).
+        task: What you're about to work on (a phrase or sentence). Optional:
+            without it you get the most recently built cards (newest first).
         limit: Max cards to return (default 5).
 
     Returns:
@@ -348,27 +366,41 @@ async def session_brief(task: str, limit: int = 5) -> dict:
     from nobrainr.db.pool import get_pool
 
     limit = max(1, min(limit, 12))
+    task = (task or "").strip()
     pool = await get_pool()
     # Match cards by trigram similarity on title/subject + FTS on body —
     # cheap, no LLM, no embedding-of-cards needed (cards are few).
+    # Ohne task (nobrainr#198): die zuletzt gebauten Karten statt eines Fehlers.
     try:
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                """
-                SELECT title, body, subject_type, subject_key, trust_score, built_at,
-                       published_accuracy,
-                       GREATEST(
-                         similarity(lower(subject_key), lower($1)),
-                         similarity(lower(title), lower($1)),
-                         ts_rank(to_tsvector('simple', body),
-                                 plainto_tsquery('simple', $1)) * 4
-                       ) AS score
-                FROM context_cards
-                ORDER BY score DESC
-                LIMIT $2
-                """,
-                task, limit,
-            )
+            if not task:
+                rows = await conn.fetch(
+                    """
+                    SELECT title, body, subject_type, subject_key, trust_score, built_at,
+                           published_accuracy, 1.0 AS score
+                    FROM context_cards
+                    ORDER BY built_at DESC NULLS LAST
+                    LIMIT $1
+                    """,
+                    limit,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT title, body, subject_type, subject_key, trust_score, built_at,
+                           published_accuracy,
+                           GREATEST(
+                             similarity(lower(subject_key), lower($1)),
+                             similarity(lower(title), lower($1)),
+                             ts_rank(to_tsvector('simple', body),
+                                     plainto_tsquery('simple', $1)) * 4
+                           ) AS score
+                    FROM context_cards
+                    ORDER BY score DESC
+                    LIMIT $2
+                    """,
+                    task, limit,
+                )
     except Exception:
         import logging
         logging.getLogger("nobrainr").exception("session_brief query failed")
@@ -381,7 +413,10 @@ async def session_brief(task: str, limit: int = 5) -> dict:
          "published_accuracy": r["published_accuracy"]}
         for r in rows if (r["score"] or 0) > 0.05
     ]
-    return {"cards": cards, "count": len(cards)}
+    out = {"cards": cards, "count": len(cards)}
+    if not task:
+        out["hinweis"] = "ohne task: neueste Karten — mit task kommen die passenden"
+    return out
 
 
 # ──────────────────────────────────────────────
@@ -1934,12 +1969,19 @@ async def memory_query(
 # Tool: memory_get
 # ──────────────────────────────────────────────
 @mcp.tool()
-async def memory_get(memory_id: str) -> dict | None:
+async def memory_get(memory_id: str | None = None, id: str | None = None) -> dict | None:  # noqa: A002
     """Get a specific memory by its ID.
 
     Args:
         memory_id: The UUID of the memory to retrieve.
+        id: Alias for memory_id (both with different values = error).
     """
+    try:
+        memory_id = _alias("memory_id", memory_id, "id", id)
+    except _AliasKonflikt as exc:
+        return {"error": str(exc)}
+    if not memory_id:
+        return {"error": "memory_id fehlt (Alias: id)"}
     try:
         _validate_uuid(memory_id)
     except ValueError:
@@ -2040,9 +2082,9 @@ async def memory_delete(memory_id: str) -> dict:
 
 @mcp.tool()
 async def decision_store(
-    scope: str,
     decision: str,
     rationale: str,
+    scope: str = "global",
     constraints: list[str] | None = None,
     alternatives_rejected: list[str] | None = None,
     supersedes: list[str] | None = None,
@@ -2059,6 +2101,7 @@ async def decision_store(
 
     Args:
         scope: Dotted subsystem path — 'nobrainr/retrieval', 'myapp/parser'.
+            Optional, default 'global' (nobrainr#198).
         decision: One-sentence imperative. 'Cap BGE reranker at 8 candidates'.
         rationale: Why this path — concrete reasons, not vibes.
         constraints: Hard limits that rule out alternatives. e.g. ['20GB VRAM'].
@@ -2075,6 +2118,7 @@ async def decision_store(
     """
     from nobrainr.models.decisions import DecisionMetadata
 
+    scope = (scope or "").strip() or "global"
     try:
         meta = DecisionMetadata(
             scope=scope,
@@ -2796,10 +2840,11 @@ async def log_event(
 
 @mcp.tool()
 async def error_store(
-    error_signature: str,
     root_cause: str,
     fix: str,
     prevention: str,
+    error_signature: str | None = None,
+    signature: str | None = None,
     summary: str | None = None,
     tags: list[str] | None = None,
     source_machine: str | None = None,
@@ -2812,6 +2857,8 @@ async def error_store(
 
     Args:
         error_signature: The error message or pattern (e.g. "TypeError: cannot read property 'x' of undefined").
+            Required (alias: signature; both with different values = error).
+        signature: Alias for error_signature.
         root_cause: Why the error happened (e.g. "Race condition in async initialization").
         fix: What was done to fix it (e.g. "Added await before accessing the property").
         prevention: How to avoid this in the future (e.g. "Always await async init before accessing properties").
@@ -2824,6 +2871,12 @@ async def error_store(
     when the call returns. If the embedding service is down the write is
     queued instead: {status: "queued", queue_id, enqueued_at}.
     """
+    try:
+        error_signature = _alias("error_signature", error_signature, "signature", signature)
+    except _AliasKonflikt as exc:
+        return {"error": str(exc)}
+    if not (error_signature or "").strip():
+        return {"error": "error_signature fehlt (Alias: signature)"}
     content = (
         f"## Error Pattern\n\n"
         f"**Signature:** {error_signature}\n\n"
