@@ -90,6 +90,7 @@
       @pointermove="onResizeMove"
       @pointerup="onResizeEnd"
       @pointercancel="onResizeEnd"
+      @lostpointercapture="onResizeEnd"
       @dblclick="resetSidebarWidth"
       @keydown="onResizeKeyDown"
     >
@@ -343,7 +344,7 @@ const loadingDetail = ref(false)
 const detailError = ref<string | null>(null)
 
 const viewMode = ref<'preview' | 'source'>('preview')
-const interactiveMode = ref(false)
+const interactiveMode = ref(true)
 const fullscreen = ref(false)
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= 900 : false)
 const showMeta = ref(typeof window !== 'undefined' ? window.innerWidth > 900 : true)
@@ -614,7 +615,6 @@ async function selectArtifact(slug: string, pushRoute = true) {
   selectedVersion.value = null
   selectedFile.value = null
   detail.value = null
-  interactiveMode.value = false
   if (isMobile.value) {
     showMeta.value = false
   }
@@ -630,7 +630,6 @@ function closeMobileDetail() {
   detail.value = null
   selectedFile.value = null
   selectedVersion.value = null
-  interactiveMode.value = false
   if (route.name !== 'artifacts') {
     router.push({ name: 'artifacts' })
   }
@@ -638,7 +637,6 @@ function closeMobileDetail() {
 
 async function selectBoard(fname: string) {
   selectedFile.value = fname
-  interactiveMode.value = false
   await loadSelectedDetail()
 }
 
@@ -673,7 +671,6 @@ watch(
       selectedSlug.value = null
       detail.value = null
       fullscreen.value = false
-      interactiveMode.value = false
     }
   }
 )
