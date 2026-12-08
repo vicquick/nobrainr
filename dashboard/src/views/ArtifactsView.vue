@@ -1,8 +1,17 @@
 <template>
-  <div class="artifacts-page">
-    <aside class="artifacts-sidebar">
+  <div
+    class="artifacts-page"
+    :class="{
+      'mobile-detail-open': isMobile && !!selectedSlug,
+      'is-fullscreen': fullscreen,
+    }"
+  >
+    <aside class="artifacts-sidebar" aria-label="Artifacts list">
       <div class="sidebar-header">
-        <h1 class="sidebar-title">Artifacts</h1>
+        <div class="sidebar-heading">
+          <span class="sidebar-eyebrow">nobrainr</span>
+          <h1 class="sidebar-title">Artifacts</h1>
+        </div>
         <span class="sidebar-count">{{ artifacts.length }}</span>
       </div>
 
@@ -12,9 +21,10 @@
           type="search"
           class="folio-input"
           placeholder="Search slug, title, summary…"
+          aria-label="Search artifacts"
           @input="onSearchInput"
         />
-        <div class="source-pills">
+        <div class="source-pills" role="group" aria-label="Filter by source">
           <button
             v-for="opt in sourceOptions"
             :key="opt.value"
@@ -38,11 +48,18 @@
           :key="item.slug"
           class="artifact-item"
           :class="{ active: selectedSlug === item.slug }"
+          role="button"
+          tabindex="0"
           @click="selectArtifact(item.slug)"
+          @keydown.enter.prevent="selectArtifact(item.slug)"
+          @keydown.space.prevent="selectArtifact(item.slug)"
         >
           <div class="item-top">
             <span class="item-title">{{ item.title }}</span>
-            <span class="item-ver">v{{ item.version }}</span>
+            <span class="item-right">
+              <span class="item-ver">v{{ item.version }}</span>
+              <span class="item-arrow" aria-hidden="true">→</span>
+            </span>
           </div>
           <div class="item-slug">{{ item.slug }}</div>
           <div class="item-meta">
@@ -56,18 +73,121 @@
       </ul>
     </aside>
 
-    <section class="artifacts-main">
+    <section class="artifacts-main" aria-label="Artifact preview">
       <div v-if="!selectedSlug" class="empty-stage">
-        <p>Select an artifact from the list to preview it in an isolated sandbox.</p>
+        <p>Select an artifact from the list to open it in an isolated sandbox.</p>
       </div>
 
-      <div v-else-if="loadingDetail" class="empty-stage">Loading artifact…</div>
-      <div v-else-if="detailError" class="empty-stage error-text">{{ detailError }}</div>
+      <div v-else-if="loadingDetail && !detail" class="empty-stage">Loading artifact…</div>
+      <div v-else-if="detailError" class="empty-stage error-text">
+        <button
+          v-if="isMobile"
+          type="button"
+          class="pill back-btn"
+          @click="closeMobileDetail"
+        >
+          ← Artifacts
+        </button>
+        <p>{{ detailError }}</p>
+      </div>
 
       <template v-else-if="detail">
-        <header class="detail-header">
-          <div class="detail-titles">
-            <h2>{{ detail.title }}</h2>
+        <header class="detail-header" :class="{ compact: fullscreen }">
+          <div class="detail-top-row">
+            <div class="detail-title-bar">
+              <button
+                v-if="isMobile && !fullscreen"
+                type="button"
+                class="pill back-btn"
+                aria-label="Back to artifacts list"
+                @click="closeMobileDetail"
+              >
+                ← Artifacts
+              </button>
+              <button
+                v-if="fullscreen"
+                type="button"
+                class="pill back-btn"
+                aria-label="Exit fullscreen"
+                @click="fullscreen = false"
+              >
+                ← Exit
+              </button>
+              <h2 class="detail-heading">{{ detail.title }}</h2>
+            </div>
+
+            <div class="detail-actions">
+              <button
+                v-if="!fullscreen && (detail.summary || detail.tags.length > 0 || detail.issue_refs.length > 0)"
+                type="button"
+                class="pill info-toggle"
+                :class="{ active: showMeta }"
+                :aria-expanded="showMeta"
+                @click="showMeta = !showMeta"
+              >
+                Info
+              </button>
+
+              <label v-if="versions.length > 0" class="ver-select-label">
+                <span class="sr-only">Version</span>
+                <select v-model.number="selectedVersion" class="folio-select" @change="loadSelectedDetail">
+                  <option v-for="v in versions" :key="v.version" :value="v.version">
+                    v{{ v.version }} · {{ formatDate(v.created_at) }}
+                  </option>
+                </select>
+              </label>
+
+              <div class="mode-tabs" role="group" aria-label="View mode">
+                <button
+                  type="button"
+                  class="pill"
+                  :class="{ active: viewMode === 'preview' }"
+                  @click="switchViewMode('preview')"
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  class="pill"
+                  :class="{ active: viewMode === 'source' }"
+                  @click="switchViewMode('source')"
+                >
+                  Source
+                </button>
+              </div>
+
+              <label
+                v-if="viewMode === 'preview' && isActiveHtml"
+                class="interactive-toggle"
+                title="Runs inline scripts inside an opaque null-origin sandbox (no cookies, no parent DOM, no network)."
+              >
+                <input v-model="interactiveMode" type="checkbox" />
+                <span>Interactive</span>
+              </label>
+
+              <button
+                type="button"
+                class="pill"
+                :class="{ active: fullscreen }"
+                :title="fullscreen ? 'Exit fullscreen (Esc)' : 'Open fullscreen'"
+                @click="fullscreen = !fullscreen"
+              >
+                {{ fullscreen ? 'Close ✕' : 'Expand ⤢' }}
+              </button>
+
+              <a
+                class="pill open-raw-link"
+                :href="rawOpenUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open static sandboxed view in new tab"
+              >
+                Open ↗
+              </a>
+            </div>
+          </div>
+
+          <div v-if="!fullscreen && showMeta" class="detail-meta-drawer">
             <p v-if="detail.summary" class="detail-summary">{{ detail.summary }}</p>
             <div class="detail-chips">
               <span class="badge">{{ detail.slug }}</span>
@@ -83,52 +203,15 @@
               </span>
             </div>
           </div>
-
-          <div class="detail-actions">
-            <label v-if="versions.length > 0" class="ver-select-label">
-              <span>Version</span>
-              <select v-model.number="selectedVersion" class="folio-select" @change="loadSelectedDetail">
-                <option v-for="v in versions" :key="v.version" :value="v.version">
-                  v{{ v.version }} ({{ formatDate(v.created_at) }})
-                </option>
-              </select>
-            </label>
-
-            <div class="mode-tabs">
-              <button
-                type="button"
-                class="pill"
-                :class="{ active: viewMode === 'preview' }"
-                @click="viewMode = 'preview'"
-              >
-                Preview
-              </button>
-              <button
-                type="button"
-                class="pill"
-                :class="{ active: viewMode === 'source' }"
-                @click="viewMode = 'source'"
-              >
-                Source
-              </button>
-            </div>
-
-            <label
-              v-if="viewMode === 'preview' && isActiveHtml"
-              class="interactive-toggle"
-              title="Runs inline scripts inside an opaque null-origin sandbox (no cookies, no parent DOM, no network)."
-            >
-              <input v-model="interactiveMode" type="checkbox" />
-              <span>Interactive (sandbox JS)</span>
-            </label>
-          </div>
         </header>
 
-        <div v-if="detail.available_files.length > 0" class="board-tabs">
+        <div v-if="detail.available_files.length > 0" class="board-tabs" role="tablist" aria-label="Artifact boards">
           <button
             v-for="fname in detail.available_files"
             :key="fname"
             type="button"
+            role="tab"
+            :aria-selected="selectedFile === fname"
             class="board-tab"
             :class="{ active: selectedFile === fname }"
             @click="selectBoard(fname)"
@@ -138,7 +221,9 @@
         </div>
 
         <div v-if="viewMode === 'preview'" class="preview-wrap">
+          <div v-if="loadingDetail" class="preview-loading">Loading…</div>
           <iframe
+            v-if="readyForIframe"
             :key="iframeKey"
             class="artifact-iframe"
             :src="rawPreviewUrl"
@@ -155,7 +240,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 interface ArtifactSummary {
@@ -220,8 +305,25 @@ const detailError = ref<string | null>(null)
 
 const viewMode = ref<'preview' | 'source'>('preview')
 const interactiveMode = ref(false)
+const fullscreen = ref(false)
+const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= 900 : false)
+const showMeta = ref(typeof window !== 'undefined' ? window.innerWidth > 900 : true)
 
 let searchTimer: number | undefined
+let mobileMql: MediaQueryList | null = null
+
+function onMobileChange(e: MediaQueryListEvent) {
+  isMobile.value = e.matches
+  if (e.matches) {
+    showMeta.value = false
+  }
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && fullscreen.value) {
+    fullscreen.value = false
+  }
+}
 
 function shortType(ct: string): string {
   if (ct === 'text/html') return 'html'
@@ -258,20 +360,33 @@ const isActiveHtml = computed(() => {
   return detail.value.content_type === 'text/html'
 })
 
+// Avoid mounting the iframe before a multi-board artifact's initial board is picked.
+const readyForIframe = computed(() => {
+  if (!detail.value) return false
+  if (detail.value.available_files.length > 0 && !selectedFile.value) return false
+  return true
+})
+
 // NEVER include allow-same-origin: iframe always runs in an opaque null origin.
 const iframeSandbox = computed(() =>
   interactiveMode.value && isActiveHtml.value ? 'allow-scripts' : ''
 )
 
-const rawPreviewUrl = computed(() => {
+function buildRawUrl(includeInteractive: boolean): string {
   if (!detail.value) return 'about:blank'
   const params = new URLSearchParams()
   if (selectedVersion.value != null) params.set('version', String(selectedVersion.value))
   if (selectedFile.value) params.set('file', selectedFile.value)
-  if (interactiveMode.value && isActiveHtml.value) params.set('interactive', '1')
+  if (includeInteractive && interactiveMode.value && isActiveHtml.value) {
+    params.set('interactive', '1')
+  }
   const qs = params.toString()
   return `/api/artifacts/${encodeURIComponent(detail.value.slug)}/raw${qs ? '?' + qs : ''}`
-})
+}
+
+const rawPreviewUrl = computed(() => buildRawUrl(true))
+// New-tab open link is always static-only (server also enforces Sec-Fetch-Dest == iframe).
+const rawOpenUrl = computed(() => buildRawUrl(false))
 
 const iframeKey = computed(() => `${rawPreviewUrl.value}|${iframeSandbox.value}`)
 
@@ -287,7 +402,8 @@ async function loadList() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const data = await r.json()
     artifacts.value = data.artifacts ?? []
-    if (!selectedSlug.value && artifacts.value.length > 0) {
+    // Desktop split-pane auto-opens the first item; mobile stays on the list until tapped.
+    if (!isMobile.value && !selectedSlug.value && artifacts.value.length > 0) {
       await selectArtifact(artifacts.value[0].slug, false)
     }
   } catch (err) {
@@ -321,15 +437,25 @@ async function loadSelectedDetail() {
       `/api/artifacts/${encodeURIComponent(selectedSlug.value)}${qs ? '?' + qs : ''}`
     )
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    const data: ArtifactDetail = await r.json()
-    detail.value = data
+    let data: ArtifactDetail = await r.json()
     if (selectedVersion.value == null) {
       selectedVersion.value = data.version
     }
     if (!selectedFile.value && data.available_files.length > 0) {
       const boards = htmlBoards(data.available_files)
-      selectedFile.value = boards[0] ?? data.available_files[0]
+      const picked = boards[0] ?? data.available_files[0]
+      selectedFile.value = picked
+      if (viewMode.value === 'source') {
+        const sp = new URLSearchParams()
+        if (selectedVersion.value != null) sp.set('version', String(selectedVersion.value))
+        sp.set('file', picked)
+        const r2 = await fetch(
+          `/api/artifacts/${encodeURIComponent(selectedSlug.value)}?${sp.toString()}`
+        )
+        if (r2.ok) data = await r2.json()
+      }
     }
+    detail.value = data
   } catch (err) {
     detailError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -341,17 +467,40 @@ async function selectArtifact(slug: string, pushRoute = true) {
   selectedSlug.value = slug
   selectedVersion.value = null
   selectedFile.value = null
+  detail.value = null
   interactiveMode.value = false
+  if (isMobile.value) {
+    showMeta.value = false
+  }
   if (pushRoute && route.params.slug !== slug) {
-    router.replace({ name: 'artifact-detail', params: { slug } })
+    router.push({ name: 'artifact-detail', params: { slug } })
   }
   await Promise.all([loadVersions(slug), loadSelectedDetail()])
+}
+
+function closeMobileDetail() {
+  fullscreen.value = false
+  selectedSlug.value = null
+  detail.value = null
+  selectedFile.value = null
+  selectedVersion.value = null
+  interactiveMode.value = false
+  if (route.name !== 'artifacts') {
+    router.push({ name: 'artifacts' })
+  }
 }
 
 async function selectBoard(fname: string) {
   selectedFile.value = fname
   interactiveMode.value = false
   await loadSelectedDetail()
+}
+
+async function switchViewMode(mode: 'preview' | 'source') {
+  viewMode.value = mode
+  if (mode === 'source' && selectedFile.value && detail.value?.file !== selectedFile.value) {
+    await loadSelectedDetail()
+  }
 }
 
 function setSourceFilter(val: string) {
@@ -369,13 +518,27 @@ function onSearchInput() {
 watch(
   () => route.params.slug,
   (slug) => {
-    if (typeof slug === 'string' && slug && slug !== selectedSlug.value) {
-      selectArtifact(slug, false)
+    if (typeof slug === 'string' && slug) {
+      if (slug !== selectedSlug.value) {
+        selectArtifact(slug, false)
+      }
+    } else if (isMobile.value && selectedSlug.value) {
+      // Browser back button on mobile returns cleanly to the list.
+      selectedSlug.value = null
+      detail.value = null
+      fullscreen.value = false
     }
   }
 )
 
 onMounted(async () => {
+  if (typeof window !== 'undefined') {
+    mobileMql = window.matchMedia('(max-width: 900px)')
+    isMobile.value = mobileMql.matches
+    showMeta.value = !mobileMql.matches
+    mobileMql.addEventListener('change', onMobileChange)
+    window.addEventListener('keydown', onKeyDown)
+  }
   const paramSlug = typeof route.params.slug === 'string' ? route.params.slug : null
   if (paramSlug) {
     selectedSlug.value = paramSlug
@@ -385,241 +548,540 @@ onMounted(async () => {
     await selectArtifact(paramSlug, false)
   }
 })
+
+onBeforeUnmount(() => {
+  window.clearTimeout(searchTimer)
+  mobileMql?.removeEventListener('change', onMobileChange)
+  window.removeEventListener('keydown', onKeyDown)
+})
 </script>
 
 <style scoped>
 .artifacts-page {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
-  height: calc(100vh - 64px);
-  color: rgba(238, 224, 196, 0.94);
+  height: calc(100vh - var(--v-layout-top, 56px));
+  height: calc(100dvh - var(--v-layout-top, 56px));
+  background: var(--cp-paper-deep);
+  color: var(--cp-ink);
+  font-family: var(--cp-font-body);
+  overflow: hidden;
 }
-@media (max-width: 900px) {
-  .artifacts-page {
-    grid-template-columns: 1fr;
-    height: auto;
-  }
-}
+
 .artifacts-sidebar {
-  border-right: 1px solid rgba(200, 169, 110, 0.18);
+  border-right: 1px solid var(--cp-rule);
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
-  background: rgba(14, 11, 6, 0.45);
+  background: var(--cp-paper);
 }
+
 .sidebar-header {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  padding: 14px 16px 8px;
+  padding: 16px 16px 10px;
 }
+
+.sidebar-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-eyebrow {
+  font-family: var(--cp-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cp-ink-mute);
+}
+
 .sidebar-title {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #e6cfa0;
+  font-family: var(--cp-font-body);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--cp-ink-solid);
 }
+
 .sidebar-count {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: rgba(200, 169, 110, 0.15);
-  color: #e6cfa0;
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 9px;
+  border-radius: var(--pp-pill, 999px);
+  border: 1px solid var(--cp-rule);
+  background: var(--cp-paper-raised);
+  color: var(--cp-ink);
 }
+
 .sidebar-controls {
   padding: 8px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-bottom: 1px solid rgba(200, 169, 110, 0.12);
+  border-bottom: 1px solid var(--cp-rule);
 }
+
 .folio-input,
 .folio-select {
-  background: rgba(20, 17, 10, 0.85);
-  border: 1px solid rgba(200, 169, 110, 0.25);
-  border-radius: 6px;
-  color: rgba(238, 224, 196, 0.94);
-  padding: 6px 10px;
+  background: var(--cp-paper-raised);
+  border: 1px solid var(--cp-rule);
+  border-radius: var(--pp-pill, 8px);
+  color: var(--cp-ink);
+  padding: 7px 12px;
   font-size: 13px;
+  font-family: var(--cp-font-body);
+  line-height: 1.3;
+  transition: border-color var(--cp-dur-hover, 180ms) var(--cp-ease);
 }
+
+.folio-input::placeholder {
+  color: var(--cp-ink-mute);
+}
+
+.folio-input:focus,
+.folio-select:focus {
+  border-color: var(--cp-ink-solid);
+}
+
+.folio-select {
+  padding: 5px 10px;
+  font-size: 12px;
+  max-width: 190px;
+}
+
 .source-pills,
 .mode-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
+
 .pill {
-  border: 1px solid rgba(200, 169, 110, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid var(--cp-rule);
   background: transparent;
-  color: rgba(238, 224, 196, 0.82);
-  border-radius: 6px;
-  padding: 4px 10px;
+  color: var(--cp-ink-mute);
+  border-radius: var(--pp-pill, 6px);
+  padding: 5px 11px;
   font-size: 12px;
+  font-family: var(--cp-font-mono);
+  letter-spacing: 0.04em;
+  line-height: 1.2;
   cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background var(--cp-dur-hover, 180ms) var(--cp-ease),
+    border-color var(--cp-dur-hover, 180ms) var(--cp-ease),
+    color var(--cp-dur-hover, 180ms) var(--cp-ease);
 }
+
+.pill:hover {
+  border-color: var(--cp-ink-faint);
+  color: var(--cp-ink-solid);
+  background: var(--cp-gold-trace);
+}
+
 .pill.active {
-  background: rgba(200, 169, 110, 0.2);
-  border-color: #c8a96e;
-  color: #f6e7c5;
+  background: var(--cp-ink-solid);
+  border-color: var(--cp-ink-solid);
+  color: rgb(var(--cp-paper-rgb));
 }
+
+.back-btn {
+  color: var(--cp-ink-solid);
+  border-color: var(--cp-ink-faint);
+  font-weight: 500;
+}
+
+.open-raw-link {
+  color: var(--cp-ink);
+}
+
 .artifact-list {
   list-style: none;
   margin: 0;
-  padding: 8px;
+  padding: 10px;
   overflow-y: auto;
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  -webkit-overflow-scrolling: touch;
 }
+
 .artifact-item {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
   border: 1px solid transparent;
   cursor: pointer;
   margin-bottom: 6px;
+  transition:
+    background var(--cp-dur-hover, 180ms) var(--cp-ease),
+    border-color var(--cp-dur-hover, 180ms) var(--cp-ease);
 }
+
 .artifact-item:hover {
-  background: rgba(200, 169, 110, 0.08);
+  background: var(--cp-gold-trace);
+  border-color: var(--cp-rule);
 }
+
 .artifact-item.active {
-  background: rgba(200, 169, 110, 0.14);
-  border-color: rgba(200, 169, 110, 0.4);
+  background: var(--cp-paper-raised);
+  border-color: var(--cp-ink-faint);
 }
+
 .item-top {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   align-items: baseline;
 }
+
 .item-title {
   font-size: 14px;
   font-weight: 600;
+  color: var(--cp-ink-solid);
+  line-height: 1.3;
 }
+
+.item-right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .item-ver {
+  font-family: var(--cp-font-mono);
   font-size: 11px;
-  color: #c8a96e;
+  color: var(--cp-gold);
 }
+
+.item-arrow {
+  font-size: 12px;
+  color: var(--cp-ink-faint);
+}
+
+.artifact-item:hover .item-arrow,
+.artifact-item.active .item-arrow {
+  color: var(--cp-ink-solid);
+}
+
 .item-slug {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--cp-font-mono);
   font-size: 11px;
-  color: rgba(238, 224, 196, 0.62);
-  margin: 2px 0 6px;
+  color: var(--cp-ink-mute);
+  margin: 2px 0 7px;
+  word-break: break-word;
 }
+
 .item-meta,
 .detail-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
+
 .badge {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(200, 169, 110, 0.16);
-  color: #e6cfa0;
+  font-family: var(--cp-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: var(--pp-pill, 4px);
+  border: 1px solid var(--cp-rule);
+  background: var(--cp-gold-trace);
+  color: var(--cp-ink);
 }
+
 .badge.muted {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(238, 224, 196, 0.72);
+  background: transparent;
+  color: var(--cp-ink-mute);
 }
+
 .badge.issue {
-  background: rgba(4, 88, 99, 0.35);
-  color: #9ee0e8;
+  background: rgba(var(--cp-gold-rgb), 0.14);
+  border-color: var(--cp-gold-faint);
+  color: var(--cp-gold-bright);
+  font-weight: 600;
 }
+
 .badge.tag {
-  background: rgba(200, 169, 110, 0.09);
+  background: var(--cp-paper-raised);
+  color: var(--cp-ink-mute);
 }
+
 .artifacts-main {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
+  background: var(--cp-paper-deep);
 }
+
+.artifacts-page.is-fullscreen .artifacts-main {
+  position: fixed;
+  inset: 0;
+  z-index: 3100;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--cp-paper-deep);
+}
+
 .detail-header {
-  padding: 14px 18px;
-  border-bottom: 1px solid rgba(200, 169, 110, 0.16);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cp-rule);
+  background: var(--cp-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.detail-header.compact {
+  padding: 8px 14px;
+}
+
+.detail-top-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
-.detail-titles h2 {
-  margin: 0 0 4px;
-  font-size: 18px;
+
+.detail-title-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
 }
-.detail-summary {
-  margin: 0 0 8px;
-  font-size: 13px;
-  color: rgba(238, 224, 196, 0.76);
-  max-width: 760px;
+
+.detail-heading {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--cp-ink-solid);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
 .detail-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
+
+.detail-meta-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cp-rule);
+}
+
+.detail-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--cp-ink-mute);
+  max-width: 78ch;
+}
+
 .ver-select-label,
 .interactive-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: rgba(238, 224, 196, 0.85);
-}
-.board-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 18px;
-  border-bottom: 1px solid rgba(200, 169, 110, 0.12);
-  background: rgba(14, 11, 6, 0.35);
-}
-.board-tab {
-  border: 1px solid rgba(200, 169, 110, 0.22);
-  background: transparent;
-  color: rgba(238, 224, 196, 0.8);
-  border-radius: 5px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--cp-font-mono);
+  color: var(--cp-ink);
   cursor: pointer;
 }
+
+.interactive-toggle input {
+  accent-color: var(--cp-ink-solid);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.board-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--cp-rule);
+  background: var(--cp-paper-deep);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  flex-shrink: 0;
+}
+.board-tabs::-webkit-scrollbar { display: none; }
+
+.board-tab {
+  border: 1px solid var(--cp-rule);
+  background: var(--cp-paper);
+  color: var(--cp-ink-mute);
+  border-radius: var(--pp-pill, 6px);
+  padding: 5px 11px;
+  font-size: 12px;
+  font-family: var(--cp-font-mono);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background var(--cp-dur-hover, 180ms) var(--cp-ease),
+    border-color var(--cp-dur-hover, 180ms) var(--cp-ease),
+    color var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.board-tab:hover {
+  border-color: var(--cp-ink-faint);
+  color: var(--cp-ink-solid);
+}
+
 .board-tab.active {
-  background: rgba(200, 169, 110, 0.2);
-  border-color: #c8a96e;
-  color: #f6e7c5;
+  background: var(--cp-ink-solid);
+  border-color: var(--cp-ink-solid);
+  color: rgb(var(--cp-paper-rgb));
 }
+
 .preview-wrap {
-  flex: 1;
-  min-height: 520px;
-  background: #fff;
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  background: #ffffff;
+  overflow: hidden;
 }
+
+.preview-loading {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--cp-paper);
+  border: 1px solid var(--cp-rule);
+  color: var(--cp-ink-mute);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+}
+
 .artifact-iframe {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
   display: block;
 }
+
 .source-view {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
   margin: 0;
   padding: 16px 18px;
   overflow: auto;
-  background: rgba(10, 8, 5, 0.9);
-  color: #e8dcc4;
+  background: var(--cp-paper-raised);
+  color: var(--cp-ink);
+  font-family: var(--cp-font-mono);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+  -webkit-overflow-scrolling: touch;
 }
+
 .empty-stage,
 .sidebar-empty,
 .sidebar-error {
-  padding: 24px;
+  padding: 24px 18px;
   font-size: 14px;
-  color: rgba(238, 224, 196, 0.68);
+  color: var(--cp-ink-mute);
 }
+
 .sidebar-error,
 .error-text {
+  color: #b42318;
+}
+:global(html:not([data-theme="paper"])) .sidebar-error,
+:global(html:not([data-theme="paper"])) .error-text {
   color: #f38b8b;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Mobile (<= 900px): true master-detail split so tapping an artifact opens it full-screen cleanly */
+@media (max-width: 900px) {
+  .artifacts-page {
+    grid-template-columns: 1fr;
+  }
+
+  .artifacts-sidebar {
+    border-right: 0;
+  }
+
+  .artifacts-page:not(.mobile-detail-open) .artifacts-main {
+    display: none;
+  }
+
+  .artifacts-page.mobile-detail-open .artifacts-sidebar {
+    display: none;
+  }
+
+  .detail-header {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .detail-heading {
+    font-size: 15px;
+  }
+
+  .detail-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .detail-actions::-webkit-scrollbar { display: none; }
+
+  .board-tabs {
+    padding: 6px 12px;
+  }
+
+  .pill,
+  .board-tab {
+    padding: 6px 11px;
+    min-height: 32px;
+  }
 }
 </style>
