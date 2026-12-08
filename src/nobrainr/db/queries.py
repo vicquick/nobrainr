@@ -4987,28 +4987,8 @@ async def get_research_candidates(
 # ──────────────────────────────────────────────
 
 async def ensure_interest_signals_table() -> None:
-    """Create the interest_signals table if it doesn't exist."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS interest_signals (
-                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                topic TEXT NOT NULL,
-                signal_type TEXT NOT NULL,
-                strength FLOAT DEFAULT 1.0,
-                source_machine TEXT,
-                metadata JSONB DEFAULT '{}',
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            )
-        """)
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_interest_signals_topic
-            ON interest_signals (topic);
-        """)
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_interest_signals_created
-            ON interest_signals (created_at DESC);
-        """)
+    """Compat no-op: ``interest_signals`` DDL is now owned by ``nobrainr.db.schema``."""
+    return None
 
 
 async def record_interest_signal(

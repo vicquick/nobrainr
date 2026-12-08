@@ -1117,6 +1117,44 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_fts
     );
 CREATE INDEX IF NOT EXISTS idx_artifact_versions_artifact_ver
     ON artifact_versions (artifact_id, version DESC);
+
+-- ──────────────────────────────────────────────
+-- Consolidated runtime tables (moved from ad-hoc ensure_*_table / inline DDL)
+-- ──────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS crawl_queue (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    url        text NOT NULL UNIQUE,
+    tags       text[] DEFAULT '{{}}',
+    category   text DEFAULT 'documentation',
+    metadata   jsonb DEFAULT '{{}}',
+    queued_at  timestamptz DEFAULT now(),
+    crawled_at timestamptz,
+    error      text
+);
+ALTER TABLE crawl_queue ADD COLUMN IF NOT EXISTS metadata jsonb DEFAULT '{{}}';
+
+CREATE TABLE IF NOT EXISTS interest_signals (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    topic          text NOT NULL,
+    signal_type    text NOT NULL,
+    strength       float DEFAULT 1.0,
+    source_machine text,
+    metadata       jsonb DEFAULT '{{}}',
+    created_at     timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_interest_signals_topic
+    ON interest_signals (topic);
+CREATE INDEX IF NOT EXISTS idx_interest_signals_created
+    ON interest_signals (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS community_summaries (
+    community_id integer PRIMARY KEY,
+    title        text,
+    summary      text,
+    key_topics   text[],
+    member_count integer,
+    updated_at   timestamptz DEFAULT now()
+);
 """
 
 
