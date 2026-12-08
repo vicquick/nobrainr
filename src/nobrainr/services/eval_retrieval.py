@@ -203,7 +203,7 @@ async def run_retrieval_eval(
     live memory_search tool.
     """
     if search_fn is None:
-        from nobrainr.mcp.server import memory_search as _live_search
+        from nobrainr.services.retrieval import search_memories_pipeline as _live_search
 
         async def _default_search(query: str, limit: int) -> list[dict]:
             return await _live_search(query=query, limit=limit)
