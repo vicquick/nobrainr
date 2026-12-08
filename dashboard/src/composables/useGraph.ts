@@ -1,32 +1,8 @@
 import { ref } from 'vue'
 import api from '@/api/transport'
-import type { GraphData, NodeDetail } from '@/types'
+import type { CommunityGraphData, GraphData, NodeDetail } from '@/types'
 
-export interface CommunityNode {
-  data: {
-    id: string
-    community_id: number
-    label: string
-    x: number
-    y: number
-    size: number
-    type: string
-    color: string
-    summary: string
-    member_count: number
-    top_entities: Array<{ name: string; type: string; mentions: number }>
-    key_topics: string[]
-  }
-}
-
-export interface CommunityEdge {
-  data: { id: string; source: string; target: string; weight: number }
-}
-
-export interface CommunityGraphData {
-  nodes: CommunityNode[]
-  edges: CommunityEdge[]
-}
+export type { CommunityEdge, CommunityGraphData, CommunityNode } from '@/types'
 
 /** /api/graph?format=compact — parallel arrays; an edge is two node indexes and a label index. */
 interface CompactGraph {

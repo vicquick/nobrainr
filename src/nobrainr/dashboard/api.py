@@ -19,7 +19,7 @@ from nobrainr.db import queries
 from nobrainr.db import write_queue
 from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, EmbedTimeout
 from nobrainr.events import subscribe
-from nobrainr.extraction.llm import _direct_slots_url
+from nobrainr.extraction.llm import direct_slots_url
 from nobrainr.services import graph_projection as _gp
 from nobrainr.services.graph_projection import (
     _GALAXY_CACHE_GZ_PATH,
@@ -1823,7 +1823,7 @@ async def api_llm_queue(request: Request) -> JSONResponse:
                 # rather than emit misleading nulls for them. The upstream's
                 # own port, never /upstream/<model>/ (that route loads the
                 # model; a model stopping between /running and here came back).
-                slots_url = _direct_slots_url(entry.get("proxy")) if state == "ready" else None
+                slots_url = direct_slots_url(entry.get("proxy")) if state == "ready" else None
                 if slots_url and "embed" not in model and "rerank" not in model:
                     try:
                         sr = await client.get(slots_url)
@@ -3049,15 +3049,13 @@ async def api_presence(request: Request) -> JSONResponse:
     """Fleet presence roster (agent-comms layer, 2026-08-15). GET lists
     active agents; POST /api/presence/beat lets session-start hooks
     announce without an MCP round-trip."""
-    from nobrainr.db.queries import list_agent_presence
+    from nobrainr.services.comms import get_active_agents
 
     try:
         window = min(int(request.query_params.get("window_s", "300")), 86400)
     except ValueError:
         window = 300
-    roster = await list_agent_presence(active_within_s=window)
-    for r in roster:
-        r["last_seen"] = r["last_seen"].isoformat()
+    roster = await get_active_agents(window_s=window)
     return JSONResponse({"active": roster, "count": len(roster)})
 
 
@@ -3119,7 +3117,7 @@ async def api_memory_store(request: Request) -> JSONResponse:
 
 
 async def api_presence_beat(request: Request) -> JSONResponse:
-    from nobrainr.db.queries import upsert_agent_presence
+    from nobrainr.services.comms import upsert_agent_presence
 
     try:
         body = await request.json()

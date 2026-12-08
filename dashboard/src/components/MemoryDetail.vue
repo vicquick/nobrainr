@@ -141,276 +141,22 @@
       </div>
 
       <!-- ── ORIGIN TAB ─────────────────────────────────────────── -->
-      <div v-show="activeTab === 'origin'" class="pa-4">
-        <div v-if="originLoading" class="d-flex align-center justify-center pa-8">
-          <v-progress-circular indeterminate size="24" color="primary" />
-          <span class="ml-3 text-body-2 text-medium-emphasis">Loading source…</span>
-        </div>
-
-        <div v-else-if="originError" class="text-center pa-6">
-          <v-icon icon="mdi-alert-circle-outline" color="error" size="28" class="mb-2 d-block mx-auto" />
-          <div class="text-caption text-medium-emphasis">{{ originError }}</div>
-        </div>
-
-        <template v-else-if="origin">
-          <!-- ── Conversation ── -->
-          <template v-if="origin.origin_kind === 'conversation' && origin.conversation">
-            <div class="origin-header mb-3">
-              <div class="d-flex align-center ga-2 mb-1">
-                <v-icon icon="mdi-chat-processing-outline" size="14" color="primary" />
-                <span class="text-caption font-weight-medium">{{ origin.conversation.title }}</span>
-              </div>
-              <div class="d-flex ga-3 text-caption text-medium-emphasis">
-                <span v-if="origin.conversation.model">{{ origin.conversation.model }}</span>
-                <span v-if="origin.conversation.original_date">{{ formatOriginalDate(origin.conversation.original_date) }}</span>
-                <span>{{ origin.conversation.message_count }} messages</span>
-                <span style="color: rgba(255,191,0,0.7);">
-                  Window {{ origin.conversation.window_index + 1 }} / {{ origin.conversation.total_windows }}
-                  (msgs {{ origin.conversation.window_start + 1 }}–{{ origin.conversation.window_end + 1 }})
-                </span>
-              </div>
-            </div>
-
-            <div class="conversation-thread" ref="threadEl">
-              <template v-for="(msg, idx) in visibleMessages" :key="idx">
-                <!-- Tool messages collapsed by default -->
-                <details
-                  v-if="msg.role === 'tool'"
-                  class="tool-msg-details mb-1"
-                  :class="{ 'window-highlight': isInWindow(msg._globalIdx, origin.conversation) }"
-                >
-                  <summary class="text-caption text-medium-emphasis" style="cursor: pointer; padding: 4px 8px; list-style: none; display: flex; align-items: center; gap: 4px;">
-                    <v-icon size="11">mdi-wrench-outline</v-icon>
-                    Tool output ({{ charCount(msg.content) }} chars)
-                  </summary>
-                  <pre class="msg-content tool-content mt-1">{{ msg.content }}</pre>
-                </details>
-
-                <div
-                  v-else
-                  class="msg-bubble mb-2"
-                  :class="[`role-${msg.role}`, { 'window-highlight': isInWindow(msg._globalIdx, origin.conversation) }]"
-                  :data-msg-idx="msg._globalIdx"
-                >
-                  <div class="msg-role-label text-caption mb-1">
-                    <span>{{ msg.role === 'user' ? 'You' : 'Assistant' }}</span>
-                    <span v-if="msg.timestamp" class="ml-2" style="opacity: 0.4;">
-                      {{ formatMsgTime(msg.timestamp) }}
-                    </span>
-                    <span
-                      v-if="isInWindow(msg._globalIdx, origin.conversation)"
-                      class="cp-this-memory-mark ml-2"
-                    >distilled from here</span>
-                  </div>
-                  <pre class="msg-content">{{ msg.content }}</pre>
-                </div>
-              </template>
-
-              <div v-if="!showAllMessages && origin.conversation.messages.length > MSG_PREVIEW_COUNT" class="text-center mt-3">
-                <v-btn
-                  size="small"
-                  variant="tonal"
-                  @click="showAllMessages = true"
-                >
-                  Show all {{ origin.conversation.messages.length }} messages
-                </v-btn>
-              </div>
-            </div>
-          </template>
-
-          <!-- ── Document Chunks ── -->
-          <template v-else-if="origin.origin_kind === 'document_chunk' && origin.document">
-            <div class="origin-header mb-3">
-              <div class="d-flex align-center ga-2 mb-1">
-                <v-icon icon="mdi-file-document-outline" size="14" color="secondary" />
-                <span class="text-caption font-weight-medium text-truncate">
-                  {{ origin.document.file_path || origin.document.document_title || 'Document' }}
-                </span>
-              </div>
-              <div class="text-caption text-medium-emphasis">
-                Chunk {{ origin.document.chunk_index + 1 }} of {{ origin.document.chunk_total }}
-              </div>
-              <div v-if="origin.document.contextual_prefix" class="mt-2 pa-2 rounded origin-prefix">
-                <v-icon icon="mdi-information-outline" size="12" class="mr-1" style="opacity: 0.5;" />
-                <span class="text-caption" style="opacity: 0.65; font-style: italic;">{{ origin.document.contextual_prefix }}</span>
-              </div>
-            </div>
-
-            <div class="chunk-reading-pane">
-              <div
-                v-for="chunk in origin.document.chunks"
-                :key="chunk.chunk_index"
-                class="chunk-block"
-                :class="{ 'chunk-current': chunk.is_current }"
-              >
-                <div class="chunk-index-label text-caption">
-                  <span>§ {{ chunk.chunk_index + 1 }}</span>
-                  <span v-if="chunk.is_current" class="cp-this-memory-mark">this memory</span>
-                </div>
-                <pre class="chunk-content">{{ chunk.content }}</pre>
-              </div>
-            </div>
-          </template>
-
-          <!-- ── Self-contained / Derived ── -->
-          <template v-else-if="origin.origin_kind === 'self' || origin.origin_kind === 'derived'">
-            <div class="origin-header mb-3">
-              <div class="d-flex align-center ga-2">
-                <v-icon
-                  :icon="origin.origin_kind === 'derived' ? 'mdi-merge' : sourceIcon(origin.source_type)"
-                  size="14"
-                  color="secondary"
-                />
-                <span class="text-caption font-weight-medium">
-                  {{ origin.origin_kind === 'derived' ? 'Synthesised from multiple sources' : sourceLabel(origin.source_type) }}
-                </span>
-              </div>
-            </div>
-            <div v-if="origin.self_metadata && Object.keys(origin.self_metadata).length" class="mb-3">
-              <div class="d-flex flex-wrap ga-2">
-                <template v-for="(v, k) in origin.self_metadata" :key="k">
-                  <span v-if="v" class="cp-meta-pill">
-                    <em>{{ k }}:</em> {{ v }}
-                  </span>
-                </template>
-              </div>
-            </div>
-            <div class="cp-prose" v-html="renderedSelfContent" @click="onProseClick" />
-          </template>
-
-          <!-- ── No source ── -->
-          <template v-else>
-            <div class="text-center pa-8">
-              <v-icon icon="mdi-ghost-outline" size="32" class="mb-2 d-block mx-auto" style="opacity: 0.2;" />
-              <div class="text-caption text-medium-emphasis">No source record for {{ origin.source_type }}</div>
-            </div>
-          </template>
-        </template>
-
-        <div v-else class="text-center pa-8">
-          <v-icon icon="mdi-source-branch" size="32" class="mb-2 d-block mx-auto" style="opacity: 0.12;" />
-          <div class="text-caption text-medium-emphasis">Click to load origin</div>
-        </div>
-      </div>
+      <MemoryOriginPane
+        v-show="activeTab === 'origin'"
+        :memory-id="memory.id"
+        :active="activeTab === 'origin'"
+        :entities="entities"
+        @entity-click="(id) => router.push({ path: '/graph', query: { focus: id } })"
+      />
 
       <!-- ── HISTORY TAB ─────────────────────────────────────────── -->
-      <div v-show="activeTab === 'history'" class="pa-4">
-        <div v-if="historyLoading" class="d-flex align-center justify-center pa-8">
-          <v-progress-circular indeterminate size="20" color="primary" />
-          <span class="ml-3 text-body-2 text-medium-emphasis">Reading the scribal record…</span>
-        </div>
-
-        <div v-else-if="historyError" class="text-center pa-6">
-          <span class="cp-history-ornament" aria-hidden="true">❦</span>
-          <p class="cp-history-empty-headline">— the chronicle could not be read —</p>
-          <p class="cp-history-empty-hint">{{ historyError }}</p>
-        </div>
-
-        <template v-else-if="history.length === 0">
-          <div class="text-center pa-6">
-            <span class="cp-history-ornament" aria-hidden="true">❦</span>
-            <p class="cp-history-empty-headline">— no scribal record exists yet —</p>
-            <p class="cp-history-empty-hint">
-              <em>This entry has not been amended since it entered the codex.
-              Once any change is recorded — manual edits, dedup merges,
-              consolidation, or autonomous summarisation — its full lineage
-              will appear here, restorable in one stroke.</em>
-            </p>
-          </div>
-        </template>
-
-        <template v-else>
-          <p class="cp-history-eyebrow">
-            <span class="cp-history-glyph" aria-hidden="true">❦</span>
-            Scribal record · <em>{{ history.length }} {{ history.length === 1 ? 'folio' : 'folios' }}</em>
-          </p>
-
-          <ol class="cp-history-list">
-            <li
-              v-for="v in history"
-              :key="v.id"
-              class="cp-history-folio"
-              :class="{ 'cp-history-folio-open': expandedVersion === v.version }"
-            >
-              <button
-                type="button"
-                class="cp-history-row"
-                :aria-expanded="expandedVersion === v.version"
-                @click="toggleVersion(v.version)"
-              >
-                <span class="cp-history-numeral">{{ romanNumeral(v.version) }}</span>
-                <span class="cp-history-glyph-cell" :title="changeTypeLabel(v.change_type)">{{ changeTypeGlyph(v.change_type) }}</span>
-                <span class="cp-history-meta">
-                  <span class="cp-history-actor">{{ formatChangedBy(v.changed_by) }}</span>
-                  <span class="cp-history-sep">·</span>
-                  <span class="cp-history-when">{{ formatRelative(v.created_at) }}</span>
-                  <span v-if="v.similarity_score != null" class="cp-history-sim">
-                    <span class="cp-history-sep">·</span>
-                    sim {{ (v.similarity_score * 100).toFixed(0) }}%
-                  </span>
-                </span>
-                <span class="cp-history-flags">
-                  <em v-if="v.content_changed" title="Content changed">¶</em>
-                  <em v-if="v.tags_changed" title="Tags changed">#</em>
-                  <em v-if="v.category_changed" title="Category changed">§</em>
-                </span>
-              </button>
-
-              <div v-if="expandedVersion === v.version" class="cp-history-detail">
-                <p v-if="v.change_reason" class="cp-history-reason">
-                  <em>{{ v.change_reason }}</em>
-                </p>
-
-                <div class="cp-history-snapshot">
-                  <p class="cp-detail-eyebrow">Content at this folio</p>
-                  <pre class="cp-history-content">{{ v.content }}</pre>
-                </div>
-
-                <div v-if="v.tags?.length || v.category" class="cp-history-attrs">
-                  <span v-if="v.category" class="cp-cat-lozenge">{{ v.category }}</span>
-                  <span v-for="tag in (v.tags || [])" :key="tag" class="cp-tag-pill">{{ tag }}</span>
-                </div>
-
-                <div class="cp-history-actions">
-                  <span class="cp-history-action-hint" v-if="v.version === currentVersion">
-                    <em>— current state —</em>
-                  </span>
-                  <button
-                    v-else
-                    type="button"
-                    class="cp-history-restore-btn"
-                    @click="askRestore(v.version)"
-                  >
-                    <span aria-hidden="true">↺</span>
-                    Restore this folio
-                  </button>
-                </div>
-              </div>
-            </li>
-          </ol>
-        </template>
-      </div>
+      <MemoryHistoryPane
+        v-show="activeTab === 'history'"
+        :memory-id="memory.id"
+        :active="activeTab === 'history'"
+        @restored="emit('restored')"
+      />
     </div>
-
-    <!-- Restore Dialog -->
-    <v-dialog v-model="showRestoreDialog" max-width="420">
-      <v-card rounded="xl" class="cp-delete-card">
-        <v-card-text class="pa-5">
-          <p class="cp-delete-eyebrow">Marginalia · restoration</p>
-          <p class="cp-delete-title">— Restore folio {{ restoreTargetVersion != null ? romanNumeral(restoreTargetVersion) : '' }}? —</p>
-          <p class="cp-delete-tagline">
-            <em>The current text is preserved as a new entry in the chronicle —
-            nothing is lost. The selected folio is then re-stamped as the
-            living version. Embeddings are recomputed.</em>
-          </p>
-        </v-card-text>
-        <v-card-actions class="pa-4 pt-0">
-          <v-spacer />
-          <v-btn variant="text" @click="showRestoreDialog = false" :disabled="restoring">Keep current</v-btn>
-          <v-btn color="primary" variant="flat" @click="confirmRestore" :loading="restoring">Restore</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
 
     <!-- Delete Dialog -->
     <v-dialog v-model="showDeleteDialog" max-width="380">
@@ -435,62 +181,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, computed, nextTick } from 'vue'
+import { ref, reactive, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Memory, Entity, Fact } from '@/types'
 import EntityBadge from './EntityBadge.vue'
+import MemoryOriginPane from './MemoryOriginPane.vue'
+import MemoryHistoryPane from './MemoryHistoryPane.vue'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
-import { api } from '@/api/transport'
 import { linkifyEntities } from '@/composables/useEntityLinks'
-
-interface ConvMessage {
-  role: string
-  content: string
-  timestamp?: number
-  _globalIdx: number
-}
-
-interface OriginConversation {
-  id: string
-  title: string
-  model: string | null
-  original_date: string | null
-  message_count: number
-  messages: Omit<ConvMessage, '_globalIdx'>[]
-  window_index: number
-  total_windows: number
-  window_start: number
-  window_end: number
-}
-
-interface OriginDocument {
-  file_path: string
-  document_title: string
-  document_id: string
-  chunk_index: number
-  chunk_total: number
-  contextual_prefix: string | null
-  chunks: {
-    memory_id: string
-    chunk_index: number
-    content: string
-    summary: string | null
-    contextual_prefix: string | null
-    is_current: boolean
-  }[]
-}
-
-interface Origin {
-  memory_id: string
-  source_type: string
-  origin_kind: 'conversation' | 'document_chunk' | 'self' | 'derived' | 'none'
-  conversation?: OriginConversation
-  document?: OriginDocument
-  self_content?: string
-  self_metadata?: Record<string, unknown>
-}
-
-const MSG_PREVIEW_COUNT = 30
 
 const props = defineProps<{
   memory: Memory
@@ -508,79 +206,18 @@ const activeTab = ref('details')
 const editing = ref(false)
 const saving = ref(false)
 const showDeleteDialog = ref(false)
-const origin = ref<Origin | null>(null)
-const originLoading = ref(false)
-const originError = ref('')
-const showAllMessages = ref(false)
-const threadEl = ref<HTMLElement | null>(null)
-
-interface MemoryVersion {
-  id: string
-  memory_id: string
-  version: number
-  content: string
-  summary: string | null
-  tags: string[] | null
-  category: string | null
-  confidence: number | null
-  metadata: Record<string, unknown>
-  change_type: string
-  change_reason: string | null
-  changed_by: string
-  source_memory_id: string | null
-  similarity_score: number | null
-  content_changed: boolean
-  tags_changed: boolean
-  category_changed: boolean
-  created_at: string | null
-}
-
-const history = ref<MemoryVersion[]>([])
-const historyLoading = ref(false)
-const historyError = ref('')
-const expandedVersion = ref<number | null>(null)
-const showRestoreDialog = ref(false)
-const restoreTargetVersion = ref<number | null>(null)
-const restoring = ref(false)
-
-// The current "live" version is the largest version number recorded.
-// The backend snapshots BEFORE every mutation, so the most recent
-// snapshot represents the state immediately prior to the latest change;
-// the current memory.content corresponds to the highest version + 1
-// after a mutation, but for display purposes we treat the largest
-// version we see as "current" so the row labelled current does not get
-// a restore button (you cannot restore yourself onto yourself).
-const currentVersion = computed(() =>
-  history.value.length > 0 ? Math.max(...history.value.map(v => v.version)) : -1,
-)
 
 const router = useRouter()
 
-// Render memory.content (and origin.self_content for derived/self
-// memories) as sanitised HTML so markdown — common in chatgpt
-// imports + claude exports + crawl chunks — actually formats.
-// useMarkdown.ts handles escape + parse + DOMPurify allowlist.
-// After sanitization we run linkifyEntities to wrap occurrences of
-// known entity canonical names in <a class="cp-entity-link"> elements
-// — turns the rendered prose into a portal into the knowledge graph.
 const renderedContent = computed(() =>
   linkifyEntities(renderMemoryMarkdown(props.memory.content), props.entities),
 )
-const renderedSelfContent = computed(() =>
-  linkifyEntities(renderMemoryMarkdown(origin.value?.self_content ?? ''), props.entities),
-)
 
-// Event delegation for entity links inside v-html'd .cp-prose. We
-// can't bind Vue handlers inside v-html, so we listen at the parent
-// and route programmatically. The href is set as a fallback (cmd-click
-// + middle-click open in a new tab natively).
 function onProseClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
   if (!target) return
   const link = target.closest('a.cp-entity-link') as HTMLAnchorElement | null
   if (!link) return
-  // Honour modifier keys + non-primary clicks — let the browser handle
-  // open-in-new-tab naturally via the href attribute.
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
   const id = link.getAttribute('data-entity-id')
   if (!id) return
@@ -604,211 +241,15 @@ watch(() => props.memory, (m) => {
   editForm.category = m.category || ''
   editForm.tagsStr = m.tags.join(', ')
   editing.value = false
-  // Reset origin + history when memory changes
   activeTab.value = 'details'
-  origin.value = null
-  originError.value = ''
-  showAllMessages.value = false
-  history.value = []
-  historyError.value = ''
-  expandedVersion.value = null
 }, { immediate: true })
-
-// Messages with injected _globalIdx for window highlighting
-const visibleMessages = computed<ConvMessage[]>(() => {
-  if (!origin.value?.conversation) return []
-  const msgs = origin.value.conversation.messages.map((m, i) => ({ ...m, _globalIdx: i }))
-  if (showAllMessages.value) return msgs
-  // Show a window around the distilled region + some padding
-  const { window_start, window_end } = origin.value.conversation
-  const PAD = 5
-  const from = Math.max(0, window_start - PAD)
-  const to = Math.min(msgs.length - 1, window_end + PAD)
-  const slice = msgs.slice(from, to + 1)
-  // If we're showing a middle slice, prepend a summary header
-  if (from > 0 || to < msgs.length - 1) {
-    return slice
-  }
-  return slice
-})
-
-function isInWindow(globalIdx: number, conv: OriginConversation): boolean {
-  return globalIdx >= conv.window_start && globalIdx <= conv.window_end
-}
-
-function charCount(s: string): number {
-  return (s || '').length
-}
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString()
 }
 
-function formatOriginalDate(iso: string): string {
-  try { return new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }) }
-  catch { return iso }
-}
-
-function formatMsgTime(ts: number): string {
-  try { return new Date(ts * 1000).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' }) }
-  catch { return '' }
-}
-
-function sourceIcon(st: string): string {
-  const map: Record<string, string> = {
-    github: 'mdi-github',
-    affine_memos: 'mdi-notebook-outline',
-    sticky_notes: 'mdi-note-text-outline',
-    manual: 'mdi-pencil-outline',
-    session: 'mdi-console',
-    claude: 'mdi-robot-outline',
-    agent: 'mdi-robot-outline',
-    synthesis: 'mdi-merge',
-  }
-  return map[st] || 'mdi-file-outline'
-}
-
-function sourceLabel(st: string): string {
-  const map: Record<string, string> = {
-    github: 'GitHub commit',
-    affine_memos: 'Affine memo',
-    sticky_notes: 'Sticky note',
-    manual: 'Manual entry',
-    session: 'Claude Code session',
-    claude: 'Claude-generated',
-    agent: 'Agent-generated',
-  }
-  return map[st] || st
-}
-
-async function loadOrigin() {
-  if (origin.value || originLoading.value) return
-  originLoading.value = true
-  originError.value = ''
-  try {
-    origin.value = await api.getJson(`/api/memories/${props.memory.id}/origin`)
-    // After load, if it's a conversation, scroll to first window-highlighted message
-    if (origin.value?.origin_kind === 'conversation') {
-      await nextTick()
-      const el = threadEl.value?.querySelector('[data-msg-idx]') as HTMLElement | null
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
-  } catch (e: unknown) {
-    originError.value = e instanceof Error ? e.message : 'Failed to load origin'
-  } finally {
-    originLoading.value = false
-  }
-}
-
-function onTabChange(tab: string) {
-  if (tab === 'origin') loadOrigin()
-  if (tab === 'history') loadHistory()
-}
-
-async function loadHistory() {
-  if (history.value.length || historyLoading.value) return
-  historyLoading.value = true
-  historyError.value = ''
-  try {
-    history.value = await api.getJson(`/api/memories/${props.memory.id}/history`)
-  } catch (e: unknown) {
-    historyError.value = e instanceof Error ? e.message : 'Failed to load history'
-  } finally {
-    historyLoading.value = false
-  }
-}
-
-function toggleVersion(version: number) {
-  expandedVersion.value = expandedVersion.value === version ? null : version
-}
-
-function askRestore(version: number) {
-  restoreTargetVersion.value = version
-  showRestoreDialog.value = true
-}
-
-async function confirmRestore() {
-  if (restoreTargetVersion.value == null) return
-  restoring.value = true
-  try {
-    await api.postJson(`/api/memories/${props.memory.id}/restore`, {
-      version: restoreTargetVersion.value,
-    })
-    showRestoreDialog.value = false
-    expandedVersion.value = null
-    // Force history re-fetch on next tab visit
-    history.value = []
-    // Tell parent to re-fetch the live memory; SSE memory_updated will
-    // refresh the list separately, but the open detail panel needs an
-    // explicit nudge so the v-html'd .cp-prose body reflects the
-    // restored content.
-    emit('restored')
-  } catch (e: unknown) {
-    historyError.value = e instanceof Error ? e.message : 'Restore failed'
-  } finally {
-    restoring.value = false
-  }
-}
-
-const ROMAN_PAIRS: [number, string][] = [
-  [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
-  [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
-  [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-]
-function romanNumeral(n: number): string {
-  if (n === 0) return 'O'
-  let out = ''
-  let rem = n
-  for (const [val, sym] of ROMAN_PAIRS) {
-    while (rem >= val) { out += sym; rem -= val }
-  }
-  return out
-}
-
-function changeTypeGlyph(t: string): string {
-  const map: Record<string, string> = {
-    created: '✦',
-    manual_update: '✎',
-    manual_delete: '✗',
-    dedup_update: '⫷',
-    dedup_supersede: '⫸',
-    consolidation: '⊕',
-    auto_summarize: '✧',
-    restore: '↺',
-  }
-  return map[t] || '·'
-}
-
-function changeTypeLabel(t: string): string {
-  const map: Record<string, string> = {
-    created: 'Created',
-    manual_update: 'Manual edit',
-    manual_delete: 'Deletion snapshot',
-    dedup_update: 'Dedup merge — new info absorbed',
-    dedup_supersede: 'Dedup supersede — outdated entry replaced',
-    consolidation: 'Scheduler consolidation merge',
-    auto_summarize: 'Auto-summary added',
-    restore: 'Restored from earlier folio',
-  }
-  return map[t] || t
-}
-
-function formatChangedBy(b: string): string {
-  if (b.startsWith('scheduler:')) return `scheduler · ${b.slice('scheduler:'.length)}`
-  return b
-}
-
-function formatRelative(iso: string | null): string {
-  if (!iso) return 'unknown'
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days}d ago`
-  return new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })
+function onTabChange(_tab: string) {
+  // Child panes watch `:active` and lazy-load on first visit.
 }
 
 async function handleSave() {

@@ -16,16 +16,14 @@
  * can't carry Vue event listeners.
  */
 
+import { escapeRegex } from '@/utils/format'
+
 interface EntityLike {
   id: string
   canonical_name: string
 }
 
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'A', 'SCRIPT', 'STYLE', 'MARK'])
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 function isUuid(s: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)

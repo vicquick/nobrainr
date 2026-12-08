@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from nobrainr import scheduler_jobs
+from nobrainr.jobs import graph as scheduler_jobs
 
 E1 = {"id": "e1", "relationship_type": "runs_on", "source_name": "nobrainr",
       "target_name": "old-host", "evidence_date": "2026-03-01", "evidence": "ran on old-host"}

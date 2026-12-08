@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from nobrainr.mcp import server
+from nobrainr.services import comms
 
 
 @pytest.mark.parametrize("subject, body", [
@@ -36,7 +36,7 @@ from nobrainr.mcp import server
 async def test_placeholder_or_too_short_is_refused_before_storing(subject, body):
     store = AsyncMock(return_value={"id": "m-1"})
     with patch("nobrainr.services.memory.store_memory_with_extraction", store):
-        out = await server.msg_send(to="bimavo-ceo", subject=subject, body=body, from_agent="bimavo-vpsfixer")
+        out = await comms.send_message(to="bimavo-ceo", subject=subject, body=body, from_agent="bimavo-vpsfixer")
     assert "error" in out, out
     store.assert_not_awaited()
 
@@ -44,7 +44,7 @@ async def test_placeholder_or_too_short_is_refused_before_storing(subject, body)
 async def test_empty_from_agent_is_refused():
     store = AsyncMock(return_value={"id": "m-1"})
     with patch("nobrainr.services.memory.store_memory_with_extraction", store):
-        out = await server.msg_send(to="bimavo-ceo", subject="Betreff", body="Ein echter Satz.", from_agent=" ")
+        out = await comms.send_message(to="bimavo-ceo", subject="Betreff", body="Ein echter Satz.", from_agent=" ")
     assert "error" in out
     store.assert_not_awaited()
 
@@ -55,4 +55,4 @@ async def test_empty_from_agent_is_refused():
     ("ja", "ja — Freigabe für den Lauf"),           # short subject alone is fine if it is not a placeholder word
 ])
 def test_real_messages_pass_the_check(subject, body):
-    assert server._msg_text_fehler(subject, body) is None
+    assert comms.validate_message_text(subject, body) is None

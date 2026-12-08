@@ -143,8 +143,6 @@ const TIER_COLORS: Record<number, string> = {
   3: '#4a4540', // cold — ash
 }
 
-const COLOR_MODE_MAP: Record<string, number> = { category: 0, tier: 1, importance: 2 }
-
 // ---------------------------------------------------------------------------
 // DOM refs
 // ---------------------------------------------------------------------------
@@ -160,7 +158,6 @@ const colorMode = ref<'category' | 'tier' | 'importance'>('category')
 const autoRotating = ref(true)
 const isFullscreen = ref(false)
 const pointCount = ref(0)
-const estimatedCount = ref(32000)
 const selectedMemory = ref<any>(null)
 
 // Data arrays
@@ -242,13 +239,6 @@ const PICK_THROTTLE_MS = 150
 // ---------------------------------------------------------------------------
 // Category → integer mapping for shader
 // ---------------------------------------------------------------------------
-const allCategories = Object.keys(CATEGORY_COLORS)
-
-function catToIndex(cat: string): number {
-  const idx = allCategories.indexOf(cat)
-  return idx >= 0 ? idx : allCategories.length - 1
-}
-
 function catToColor(cat: string): [number, number, number] {
   const hex = CATEGORY_COLORS[cat] || '#555555'
   const r = parseInt(hex.slice(1, 3), 16) / 255
@@ -684,7 +674,7 @@ async function loadData() {
       memorySummaries.value = data.summaries
 
       // Init category visibility
-      for (const cat of new Set(data.categories)) {
+      for (const cat of new Set<string>(data.categories)) {
         if (categoryVisible[cat] === undefined) categoryVisible[cat] = true
       }
 

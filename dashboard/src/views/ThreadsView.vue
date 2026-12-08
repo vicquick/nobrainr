@@ -29,15 +29,15 @@
             class="folio-input"
             type="text"
             placeholder="search the conversations…"
-            @keyup.enter="search"
+            @keyup.enter="() => search()"
           />
         </div>
-        <select v-model="sourceFilter" class="folio-select" @change="search">
+        <select v-model="sourceFilter" class="folio-select" @change="() => search()">
           <option :value="null">All sources</option>
           <option value="chatgpt">ChatGPT</option>
           <option value="claude_web">Claude</option>
         </select>
-        <button class="folio-button" :disabled="loading" @click="search">
+        <button class="folio-button" :disabled="loading" @click="() => search()">
           <Dotty v-if="loading" />
           <span v-else>seek</span>
         </button>
@@ -93,6 +93,7 @@ import Dotty from '@/components/Dotty.vue'
 import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { staggerStyle } from '@/composables/useStaggerIndex'
+import { formatDate, toRoman } from '@/utils/format'
 
 interface Thread {
   id: string
@@ -132,23 +133,6 @@ useLiveRefresh(
 
 function openThread(id: string) {
   router.push(`/threads/${id}`)
-}
-
-function formatDate(s?: string) {
-  if (!s) return ''
-  return new Date(s).toLocaleDateString('en-GB', {
-    year: 'numeric', month: 'short', day: 'numeric',
-  })
-}
-
-function toRoman(n: number): string {
-  const r: [number, string][] = [
-    [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
-    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-  ]
-  let out = ''
-  for (const [v, s] of r) { while (n >= v) { out += s; n -= v } }
-  return out
 }
 
 onMounted(() => {

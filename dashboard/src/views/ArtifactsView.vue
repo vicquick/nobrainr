@@ -369,6 +369,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/transport'
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue'
 import { useLiveRefresh } from '@/composables/useSSE'
+import { usePersistedBool, usePersistedNumber } from '@/composables/usePersistedRef'
 import { parseDesignCanvas, type DesignCanvas, type DesignCanvasBoard } from '@/utils/designCanvas'
 
 interface ArtifactSummary {
@@ -447,26 +448,6 @@ const SIDEBAR_WIDTH_KEY = 'nobrainr.artifacts.sidebarWidth'
 const DEFAULT_SIDEBAR_WIDTH = 320
 const MIN_SIDEBAR_WIDTH = 220
 
-function readStoredBool(key: string): boolean {
-  if (typeof window === 'undefined') return false
-  try {
-    return localStorage.getItem(key) === '1'
-  } catch {
-    return false
-  }
-}
-
-function readStoredWidth(): number {
-  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH
-  try {
-    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
-    if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_WIDTH) return Math.round(raw)
-  } catch {
-    // ignore storage failures
-  }
-  return DEFAULT_SIDEBAR_WIDTH
-}
-
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
 const maxSidebarWidth = computed(() =>
   Math.max(MIN_SIDEBAR_WIDTH, Math.min(720, Math.floor(viewportWidth.value * 0.55)))
@@ -475,8 +456,13 @@ function clampSidebarWidth(w: number): number {
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxSidebarWidth.value, Math.round(w)))
 }
 
-const darkPreview = ref(readStoredBool(DARK_PREVIEW_KEY))
-const sidebarWidth = ref(clampSidebarWidth(readStoredWidth()))
+const darkPreview = usePersistedBool(DARK_PREVIEW_KEY, false)
+const persistedSidebarWidth = usePersistedNumber(
+  SIDEBAR_WIDTH_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
+  clampSidebarWidth
+)
+const sidebarWidth = ref(clampSidebarWidth(persistedSidebarWidth.value))
 const resizing = ref(false)
 
 let searchTimer: number | undefined
@@ -486,19 +472,10 @@ let dragStartWidth = DEFAULT_SIDEBAR_WIDTH
 
 function toggleDarkPreview() {
   darkPreview.value = !darkPreview.value
-  try {
-    localStorage.setItem(DARK_PREVIEW_KEY, darkPreview.value ? '1' : '0')
-  } catch {
-    // ignore storage failures
-  }
 }
 
 function saveSidebarWidth(w: number) {
-  try {
-    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(w))
-  } catch {
-    // ignore storage failures
-  }
+  persistedSidebarWidth.value = w
 }
 
 function onResizeStart(e: PointerEvent) {

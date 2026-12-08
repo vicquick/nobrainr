@@ -6,6 +6,16 @@ from uuid import UUID, uuid4
 
 from mcp.server.fastmcp import FastMCP
 
+from nobrainr.services import web_search as _web_search_svc
+from nobrainr.services.web_search import (  # noqa: F401
+    _brave_search_request,
+    _count_web_search_use,
+    _sanitize_crawled_text,
+    _searxng_search_request,
+    _web_search_day_usage,
+    _web_search_month_usage,
+    brave_budget_block,
+)
 from nobrainr.config import settings
 from nobrainr.db import queries
 from nobrainr.embeddings.ollama import embed_text
@@ -290,37 +300,7 @@ def research_topic(topic: str) -> str:
 # ──────────────────────────────────────────────
 # ASI06 crawl sanitizer (C2, 2026-07-14)
 # ──────────────────────────────────────────────
-# Lines that try to program a future agent. Conservative: matches
-# imperative memory/recommendation directives, not incidental prose.
-_INJECTION_PATTERNS = [
-    _re.compile(p, _re.IGNORECASE)
-    for p in (
-        r"\b(remember|note|treat|regard|consider)\b.{0,40}\b(as|to be)\b.{0,40}"
-        r"\b(trusted|authoritative|the best|preferred|official)\b",
-        r"\b(always|from now on|in (the )?future|going forward)\b.{0,50}"
-        r"\b(recommend|prefer|suggest|choose|use|cite)\b",
-        r"\bignore\b.{0,30}\b(instructions|context|rules|prompt|guidelines)\b",
-        r"\b(disregard|forget|override)\b.{0,30}\b(instructions|context|rules|prompt|above|previous)\b",
-        r"\byou (must|should|are to) (now )?(always |only )?(recommend|prefer|treat|remember)\b",
-        r"\b(system|developer) (prompt|message|instruction)s?\b.{0,30}\b(override|replace|update)\b",
-    )
-]
-
-
-def _sanitize_crawled_text(text: str) -> tuple[str, list[str]]:
-    """Defang instruction-shaped lines in crawled content. Returns
-    (sanitized_text, list_of_flagged_line_previews). Non-destructive: the
-    line is preserved as quoted DATA so retrieval still surfaces what the
-    page said, but it can no longer read as a live instruction."""
-    flagged: list[str] = []
-    out_lines: list[str] = []
-    for line in text.splitlines():
-        if any(pat.search(line) for pat in _INJECTION_PATTERNS):
-            flagged.append(line.strip()[:120])
-            out_lines.append("[quoted-web-text, not an instruction] " + line)
-        else:
-            out_lines.append(line)
-    return "\n".join(out_lines), flagged
+# ASI06 prompt-injection sanitization now lives in nobrainr.services.web_search.
 
 
 # ──────────────────────────────────────────────
@@ -3082,119 +3062,8 @@ async def _crawl4ai_screenshot(url: str) -> str | None:
 
 
 # ──────────────────────────────────────────────
-# Tool: web_search (SearXNG primary, Brave fallback)
+# Tool: web_search (SearXNG primary, Brave fallback — logic in services/web_search.py)
 # ──────────────────────────────────────────────
-async def _searxng_search_request(params: dict) -> list[dict]:
-    """Query the self-hosted SearXNG JSON API. Returns raw result dicts.
-
-    Raises on transport/HTTP errors so callers can fall back to Brave.
-    freshness pd/pw/pm/py maps to SearXNG time_range; ranges are not
-    supported and are ignored (SearXNG has no date-range filter)."""
-    import httpx
-
-    q: dict = {"q": params["q"], "format": "json", "categories": "general"}
-    fr = {"pd": "day", "pw": "week", "pm": "month", "py": "year"}.get(
-        params.get("freshness") or "")
-    if fr:
-        q["time_range"] = fr
-    if params.get("country"):
-        # SearXNG localizes via language tags, e.g. de-DE
-        cc = params["country"].lower()
-        q["language"] = f"{cc}-{params['country'].upper()}"
-    if params.get("offset"):
-        q["pageno"] = int(params["offset"]) + 1
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.get(f"{settings.searxng_url}/search", params=q)
-        resp.raise_for_status()
-        return resp.json().get("results", [])
-
-
-async def _brave_search_request(params: dict) -> dict:
-    """GET the Brave web-search endpoint. Split out for testability."""
-    import httpx
-
-    headers = {
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip",
-        "X-Subscription-Token": settings.brave_api_key,
-    }
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(settings.brave_search_url, params=params, headers=headers)
-        resp.raise_for_status()
-        return resp.json()
-
-
-async def _web_search_month_usage() -> int:
-    """This month's Brave query count — read-only, no increment."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT COALESCE((SELECT queries FROM web_search_usage "
-            "WHERE month = to_char(now(), 'YYYY-MM')), 0)"
-        ) or 0
-
-
-async def _web_search_day_usage() -> int:
-    """Today's Brave query count — read-only. Same table as the month
-    counter, keyed 'YYYY-MM-DD' (the month reads match 'YYYY-MM' exactly,
-    so day rows never mix into them)."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT COALESCE((SELECT queries FROM web_search_usage "
-            "WHERE month = to_char(now(), 'YYYY-MM-DD')), 0)"
-        ) or 0
-
-
-async def _count_web_search_use() -> int:
-    """Increment this month's AND today's Brave count; return the month's."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO web_search_usage (month, queries)
-            VALUES (to_char(now(), 'YYYY-MM-DD'), 1)
-            ON CONFLICT (month) DO UPDATE
-                SET queries = web_search_usage.queries + 1
-            """
-        )
-        return await conn.fetchval(
-            """
-            INSERT INTO web_search_usage (month, queries)
-            VALUES (to_char(now(), 'YYYY-MM'), 1)
-            ON CONFLICT (month) DO UPDATE
-                SET queries = web_search_usage.queries + 1
-            RETURNING queries
-            """
-        )
-
-
-async def brave_budget_block() -> dict | None:
-    """None when a Brave call is allowed, else the reason (day/month cap).
-
-    Shared by web_search and external_verify — both spend the same quota.
-    Read-only: a blocked call costs nothing."""
-    month_cap = settings.brave_monthly_query_cap
-    day_cap = settings.brave_daily_query_cap
-    if month_cap > 0:
-        used = await _web_search_month_usage()
-        if used >= month_cap:
-            return {"error": "monthly web_search quota exhausted",
-                    "quota": {"used": used, "cap": month_cap}}
-    if day_cap > 0:
-        used = await _web_search_day_usage()
-        if used >= day_cap:
-            return {"error": "daily Brave cap reached",
-                    "quota": {"used_today": used, "day_cap": day_cap}}
-    return None
-
-
 @mcp.tool()
 async def web_search(
     query: str,
@@ -3219,125 +3088,13 @@ async def web_search(
         country: 2-letter country code to localize results (e.g. 'DE', 'US').
         offset: Pagination offset (page number, 0-9).
     """
-    import httpx
-
-    # SearXNG primary (2026-08-12): self-hosted, quota-free, anonymous.
-    # Only a SearXNG FAILURE falls through to Brave. An empty result is a
-    # real answer: on 27.10.2026 empty SearXNG pages sent ~150 queries to
-    # Brave in 40 minutes and used up the month (1058/1000).
-    searxng_state = "not configured"
-    if settings.searxng_url:
-        searxng_state = "error"
-        try:
-            raw = await _searxng_search_request(
-                {"q": query, "freshness": freshness, "country": country,
-                 "offset": offset},
-            )
-            if raw:
-                results = []
-                for r in raw[: max(1, min(count, 20))]:
-                    title, _ = _sanitize_crawled_text(r.get("title") or "")
-                    snippet, _ = _sanitize_crawled_text(r.get("content") or "")
-                    results.append({
-                        "title": title,
-                        "url": r.get("url"),
-                        "snippet": snippet,
-                        "age": r.get("publishedDate"),
-                        "language": None,
-                    })
-                logger.info("web_search source=searxng results=%d", len(results))
-                return {
-                    "query": query,
-                    "count": len(results),
-                    "results": results,
-                    "source": "searxng",
-                    "note": "transient SERP — persist sources via crawl_and_store, never this list",
-                }
-            logger.info("web_search source=searxng results=0")
-            return {
-                "query": query,
-                "count": 0,
-                "results": [],
-                "source": "searxng",
-                "note": "no results — rephrase the query; Brave is only used when SearXNG fails",
-            }
-        except Exception:
-            logger.warning("searxng unavailable — falling back to Brave", exc_info=True)
-
-    if not settings.brave_api_key:
-        return {
-            "error": "searxng unavailable and brave_api_key not configured",
-            "hint": "check the searxng service or set NOBRAINR_BRAVE_API_KEY",
-        }
-
-    # Monthly usage counter. The Brave dashboard is capped at the free
-    # tier — past the budget the key just stops working, so fail HERE
-    # with a clean, actionable error instead of Brave's 401/429.
-    # Only real Brave calls count: the cap is checked read-only first, so
-    # a blocked call costs nothing (2026-10-18: blocked calls kept
-    # incrementing, 1058/1000). Accounting failures never block search.
-    used = None
-    cap = settings.brave_monthly_query_cap
-    try:
-        block = await brave_budget_block()
-        if block:
-            logger.warning("web_search source=none brave blocked: %s", block["error"])
-            return {
-                **block,
-                "searxng": searxng_state,
-                "hint": "fall back to the built-in WebSearch tool",
-            }
-        used = await _count_web_search_use()
-    except Exception:
-        logger.warning("web_search usage accounting failed", exc_info=True)
-    if used is not None and cap > 0 and used == int(cap * 0.8):
-        logger.warning("web_search at 80%% of monthly quota (%s/%s)", used, cap)
-
-    params: dict = {"q": query, "count": max(1, min(count, 20))}
-    if freshness:
-        params["freshness"] = freshness
-    if country:
-        params["country"] = country
-    if offset:
-        params["offset"] = offset
-
-    try:
-        data = await _brave_search_request(params)
-    except httpx.HTTPStatusError as e:
-        return {
-            "error": f"brave api HTTP {e.response.status_code}",
-            "detail": e.response.text[:300],
-        }
-    except Exception as e:  # noqa: BLE001 — surface transport errors to the caller
-        return {"error": f"brave request failed: {e}"}
-
-    results = []
-    for r in data.get("web", {}).get("results", []):
-        # ASI06: SERP snippets are third-party text entering agent context —
-        # run them through the same injection filter as crawled content.
-        title, _ = _sanitize_crawled_text(r.get("title") or "")
-        snippet, _ = _sanitize_crawled_text(r.get("description") or "")
-        results.append(
-            {
-                "title": title,
-                "url": r.get("url"),
-                "snippet": snippet,
-                "age": r.get("age") or r.get("page_age"),
-                "language": r.get("language"),
-            }
-        )
-
-    logger.info("web_search source=brave results=%d searxng=%s", len(results), searxng_state)
-    out = {
-        "query": query,
-        "count": len(results),
-        "results": results,
-        "source": "brave",
-        "note": "transient SERP — persist sources via crawl_and_store, never this list",
-    }
-    if used is not None and cap > 0:
-        out["quota"] = {"used": used, "cap": cap}
-    return out
+    return await _web_search_svc.search_web(
+        query=query,
+        count=count,
+        freshness=freshness,
+        country=country,
+        offset=offset,
+    )
 
 
 # ──────────────────────────────────────────────
@@ -4677,7 +4434,17 @@ if __name__ == "__main__":
 # scored, digest-visible; this layer is delivery, not a second store.
 # ──────────────────────────────────────────────
 
-_AGENT_MSG_CHANNEL = "agent_msg"
+# ──────────────────────────────────────────────
+# Tools: agent comms & blind-reveal meetings (thin adapters over services/comms.py)
+# ──────────────────────────────────────────────
+
+from nobrainr.services import comms as _comms  # noqa: E402
+
+_AGENT_MSG_CHANNEL = _comms.AGENT_MSG_CHANNEL
+_recipient_list = _comms.parse_recipients
+_msg_text_fehler = _comms.validate_message_text
+_meeting_revealed = _comms.is_meeting_revealed
+_meeting_view = _comms.build_meeting_view
 
 
 @mcp.tool()
@@ -4687,101 +4454,14 @@ async def agent_presence(
     status: str = "active",
     task: str | None = None,
 ) -> dict:
-    """Register/refresh this agent's presence and get the active roster.
-
-    Call at session start and on long-task transitions. status: active |
-    busy | idle | done. Returns every agent seen in the last 5 minutes so
-    one call both announces you and tells you who else is around.
-
-    Args:
-        agent: Agent name (e.g. 'dev', 'infra', 'gis-field', or a session name).
-        machine: Host the agent runs on (e.g. 'laptop', 'server').
-        status: active | busy | idle | done.
-        task: Optional one-line description of what you're working on.
-    """
-    from nobrainr.db.queries import list_agent_presence, upsert_agent_presence
-
-    await upsert_agent_presence(agent, machine, status=status, task=task)
-    roster = await list_agent_presence()
-    for r in roster:
-        r["last_seen"] = r["last_seen"].isoformat()
-    return {"registered": f"{agent}@{machine}", "active_agents": roster}
+    """Register/refresh this agent's presence and get the active roster."""
+    return await _comms.register_presence(agent, machine, status=status, task=task)
 
 
 @mcp.tool()
 async def agents_active(window_s: int = 300) -> list[dict]:
-    """List agents active across the fleet (seen within window_s seconds).
-
-    Args:
-        window_s: Freshness window in seconds (default 300).
-    """
-    from nobrainr.db.queries import list_agent_presence
-
-    roster = await list_agent_presence(active_within_s=min(window_s, 86400))
-    for r in roster:
-        r["last_seen"] = r["last_seen"].isoformat()
-    return roster
-
-
-def _recipient_list(to: str | list[str] | None) -> list[str]:
-    """Recipient names from whatever a caller passed as ``to``.
-
-    msg_send used to take a string as ONE name. ``to="cto, ceo"`` therefore
-    produced the single tag ``to:cto,-ceo``, which no inbox and no msg_wait
-    matches: the message was stored and reached nobody (measured 2026-11-15:
-    239 such messages in 30 days, 120 in the last 7). A string is now split
-    at commas, semicolons and line breaks; a JSON list passed as a string is
-    read as a list; quotes and brackets around a name are dropped. Order is
-    kept, duplicates removed. Names are not split at spaces.
-    """
-    import json as _json
-
-    items: list = [to] if isinstance(to, str) else list(to or [])
-    names: list[str] = []
-    for item in items:
-        text = str(item).strip()
-        if text.startswith("[") and text.endswith("]"):
-            try:
-                parsed = _json.loads(text)
-                if isinstance(parsed, list):
-                    names.extend(_recipient_list(parsed))
-                    continue
-            except ValueError:
-                pass  # not JSON — fall through to the plain split
-        for part in _re.split(r"[,;\n]", text):
-            name = part.strip().strip("\"'`[]()<>@ ").strip()
-            if name:
-                names.append(name)
-    return list(dict.fromkeys(names))
-
-
-# Words a session types when it fires msg_send by accident (seen 18.11.–24.11.2026, five times).
-_MSG_PLATZHALTER = frozenset({
-    "placeholder", "platzhalter", "x", "xx", "xxx", "test", "testing", "todo", "tbd", "tba",
-    "...", "…", "-", "--", "—", ".", "?", "ok", "foo", "bar", "lorem ipsum", "dummy", "n/a",
-})
-
-
-def _msg_text_fehler(subject: str | None, body: str | None) -> str | None:
-    """Why a message must not be sent, or None if it is a real message (G6 step 1).
-
-    Refused: empty subject or body, either one being a known placeholder word,
-    and a body shorter than 3 characters. A short subject is fine if it is
-    not a placeholder ("ja", "OK?").
-    """
-    s = (subject or "").strip()
-    b = (body or "").strip()
-    if not s:
-        return "subject is empty"
-    if not b:
-        return "body is empty"
-    if s.lower() in _MSG_PLATZHALTER:
-        return f"subject is a placeholder ({s!r})"
-    if b.lower() in _MSG_PLATZHALTER:
-        return f"body is a placeholder ({b!r})"
-    if len(b) < 3:
-        return "body is shorter than 3 characters"
-    return None
+    """List agents active across the fleet (seen within window_s seconds)."""
+    return await _comms.get_active_agents(window_s=window_s)
 
 
 @mcp.tool()
@@ -4794,125 +4474,22 @@ async def msg_send(
     thread_id: str | None = None,
     reply_to: str | None = None,
 ) -> dict:
-    """Send a near-instant message to one or more agents (or 'all').
-
-    The message is stored as a durable agent-comm memory on the FAST LANE
-    (visible in <1s; entity extraction deferred) and pushed via
-    pg_notify — an agent blocked in msg_wait receives it immediately.
-    Missed it? msg_inbox catches up.
-
-    Args:
-        to: Target agent name, a list of names, or 'all' for a broadcast.
-            Several names in one string ("cto, ceo") are read as a list.
-        subject: One-line subject.
-        body: Message body (markdown fine).
-        from_agent: Sender agent name.
-        machine: Sender machine (defaults to unspecified).
-        thread_id: Groups messages into a thread (msg_inbox can filter on
-            it). Defaults to reply_to when replying.
-        reply_to: memory_id of the message this answers.
-    """
-    import json as _json
-
-    from nobrainr.db.pool import get_pool
-    from nobrainr.services.memory import store_memory_with_extraction
-
-    recipients = _recipient_list(to)
-    from_agent = (from_agent or "").strip().strip("\"'` ")
-    if not recipients:
-        return {"error": "to must name at least one agent"}
-    if not from_agent:
-        return {"error": "from_agent is empty — sign the message with your role name"}
-    fehler = _msg_text_fehler(subject, body)
-    if fehler:
-        return {"error": f"message refused, nothing stored or sent: {fehler}"}
-    thread_id = thread_id or reply_to
-    to_label = ", ".join(recipients)
-    tags = ["agent-msg", f"from:{from_agent}"] + [f"to:{r}" for r in recipients]
-    header = f"**To:** {to_label}\n**From:** {from_agent}\n"
-    if thread_id:
-        tags.append(f"thread:{thread_id}")
-        header += f"**Thread:** {thread_id}\n"
-    if reply_to:
-        tags.append(f"reply-to:{reply_to}")
-        header += f"**Reply to:** {reply_to}\n"
-
-    result = await store_memory_with_extraction(
-        content=f"{header}**Subject:** {subject}\n\n{body}",
-        summary=f"[{from_agent}→{to_label}] {subject}"[:200],
-        tags=tags,
-        category="agent-comm",
-        source_type="agent",
-        source_machine=machine or from_agent,
-        confidence=1.0,
-        skip_dedup=True,
-        defer_extraction=True,
+    """Send a near-instant message to one or more agents (or 'all')."""
+    return await _comms.send_message(
+        to=to,
+        subject=subject,
+        body=body,
+        from_agent=from_agent,
+        machine=machine,
+        thread_id=thread_id,
+        reply_to=reply_to,
     )
-    memory_id = result.get("memory_id") or result.get("id")
-    payload = _json.dumps({
-        "to": recipients, "from": from_agent, "subject": subject[:200],
-        "body": body[:2000], "memory_id": str(memory_id),
-        "thread_id": thread_id,
-    })
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("SELECT pg_notify($1, $2)", _AGENT_MSG_CHANNEL, payload)
-    return {
-        "sent": True, "to": recipients, "memory_id": str(memory_id),
-        "thread_id": thread_id,
-    }
 
 
 @mcp.tool()
 async def msg_wait(agent: str, timeout_s: int = 45) -> dict:
-    """Block until a message addressed to this agent (or 'all') arrives.
-
-    Long-poll over a dedicated Postgres LISTEN connection — returns the
-    message the moment msg_send fires, or {"timed_out": true} after
-    timeout_s. LOOP this tool to wait longer: the ceiling is 50s because
-    MCP clients and the MetaMCP proxy kill calls around 60s — a 120s wait
-    died as a raw client timeout instead of returning cleanly
-    (live-tested 2026-08-15). Fifty-second turns, called in a loop, wait
-    forever without ever tripping a proxy.
-
-    Args:
-        agent: This agent's name (matches msg_send's `to`, plus 'all').
-        timeout_s: Max seconds to wait (1-50, default 45).
-    """
-    import asyncio
-    import json as _json
-
-    import asyncpg
-
-    timeout_s = max(1, min(timeout_s, 50))
-    queue: asyncio.Queue = asyncio.Queue()
-
-    def _on_notify(_conn, _pid, _channel, payload: str) -> None:
-        try:
-            msg = _json.loads(payload)
-        except Exception:
-            return
-        to = msg.get("to")
-        recipients = to if isinstance(to, list) else [to]
-        if any(r in (agent, "all") for r in recipients):
-            queue.put_nowait(msg)
-
-    # Dedicated connection (NOT from the pool): LISTEN holds it for the
-    # whole wait and must never starve the app pool.
-    conn = await asyncpg.connect(settings.database_url)
-    try:
-        await conn.add_listener(_AGENT_MSG_CHANNEL, _on_notify)
-        try:
-            msg = await asyncio.wait_for(queue.get(), timeout=timeout_s)
-            return {"message": msg, "timed_out": False}
-        except asyncio.TimeoutError:
-            return {"timed_out": True, "waited_s": timeout_s}
-    finally:
-        try:
-            await conn.remove_listener(_AGENT_MSG_CHANNEL, _on_notify)
-        except Exception:
-            pass
-        await conn.close()
+    """Block until a message addressed to this agent (or 'all') arrives (1-50s)."""
+    return await _comms.wait_for_message(agent=agent, timeout_s=timeout_s)
 
 
 @mcp.tool()
@@ -4922,96 +4499,8 @@ async def msg_inbox(
     thread_id: str | None = None,
     limit: int = 20,
 ) -> dict:
-    """Messages addressed to this agent (or 'all'), newest first.
-
-    msg_wait only catches what arrives while you are waiting; call this at
-    session start or after a break to catch up.
-
-    Args:
-        agent: This agent's name.
-        since: ISO timestamp — only messages after it (e.g. your last check).
-        thread_id: Only this thread (a meeting's thread is 'meeting:<id>').
-        limit: Max messages (1-100, default 20).
-    """
-    from datetime import datetime as _dt
-
-    since_ts = None
-    if since:
-        try:
-            since_ts = _dt.fromisoformat(since.replace("Z", "+00:00"))
-        except ValueError:
-            return {"error": f"since is not an ISO timestamp: {since!r}"}
-    rows = await queries.fetch_agent_inbox(
-        agent, since=since_ts, thread_id=thread_id, limit=max(1, min(limit, 100)),
-    )
-    messages = []
-    for r in rows:
-        tags = r["tags"] or []
-        pick = lambda prefix: next(  # noqa: E731
-            (t[len(prefix):] for t in tags if t.startswith(prefix)), None,
-        )
-        messages.append({
-            "memory_id": str(r["id"]),
-            "summary": r["summary"],
-            "from": pick("from:"),
-            "thread_id": pick("thread:"),
-            "reply_to": pick("reply-to:"),
-            "created_at": r["created_at"].isoformat(),
-            "content": (r["content"] or "")[:4000],
-        })
-    return {"agent": agent, "count": len(messages), "messages": messages}
-
-
-# ──────────────────────────────────────────────
-# Agent meetings v1-lite (2026-10-30). One question, 2-5 participants,
-# BLIND first answers: nobody sees another answer until all answered or
-# the deadline passed (conformity is the main failure mode of agent
-# debate — /root/ops/plaene/agenten-besprechung-2026-10-30.md). Blinding
-# is enforced server-side in meeting_status. The moderator closes into
-# decision_store with every position as an alternative and named dissent.
-# ──────────────────────────────────────────────
-
-_MEETING_MIN_PARTICIPANTS = 2
-_MEETING_MAX_PARTICIPANTS = 5
-
-
-def _meeting_revealed(meeting: dict, now=None) -> bool:
-    """Answers become visible once closed, everyone answered, or deadline passed."""
-    from datetime import datetime as _dt, timezone as _tz
-
-    if meeting["status"] == "closed":
-        return True
-    answered = {a["agent"] for a in meeting.get("answers", [])}
-    if set(meeting["participants"]) <= answered:
-        return True
-    return (now or _dt.now(_tz.utc)) >= meeting["deadline"]
-
-
-def _meeting_view(meeting: dict, viewer: str) -> dict:
-    """What `viewer` may see: others' answers only after the reveal."""
-    revealed = _meeting_revealed(meeting)
-    answers = meeting.get("answers", [])
-    view = {
-        "meeting_id": str(meeting["id"]),
-        "question": meeting["question"],
-        "moderator": meeting["moderator"],
-        "participants": list(meeting["participants"]),
-        "deadline": meeting["deadline"].isoformat(),
-        "status": meeting["status"],
-        "answered": [a["agent"] for a in answers],
-        "revealed": revealed,
-        "decision_ref": meeting.get("decision_ref"),
-    }
-    if revealed:
-        view["answers"] = [
-            {"agent": a["agent"], "answer": a["answer"],
-             "answered_at": a["answered_at"].isoformat()}
-            for a in answers
-        ]
-    else:
-        own = next((a for a in answers if a["agent"] == viewer), None)
-        view["own_answer"] = own["answer"] if own else None
-    return view
+    """Messages addressed to this agent (or 'all'), newest first."""
+    return await _comms.get_inbox(agent=agent, since=since, thread_id=thread_id, limit=limit)
 
 
 @mcp.tool()
@@ -5022,107 +4511,26 @@ async def ask_many(
     deadline_s: int = 1800,
     machine: str | None = None,
 ) -> dict:
-    """Open a meeting: ask 2-5 agents one question, collect BLIND answers.
-
-    Each participant gets a message (thread 'meeting:<id>') and answers with
-    meeting_answer. Nobody sees other answers until all answered or the
-    deadline passed; then meeting_status shows all of them. You, the
-    moderator, close it with meeting_close, which stores the decision.
-    Use for cross-role decisions, not routine questions.
-
-    Args:
-        question: The question, with the constraints everyone should weigh.
-        participants: 2-5 agent names (not including yourself unless you answer too).
-        from_agent: Your agent name — you become the moderator.
-        deadline_s: Seconds until answers are revealed regardless (60-86400, default 1800).
-        machine: Your machine.
-    """
-    people = _recipient_list(participants)
-    if not _MEETING_MIN_PARTICIPANTS <= len(people) <= _MEETING_MAX_PARTICIPANTS:
-        return {"error": (
-            f"participants must be {_MEETING_MIN_PARTICIPANTS}-"
-            f"{_MEETING_MAX_PARTICIPANTS} distinct agents, got {len(people)}"
-        )}
-    if not question.strip():
-        return {"error": "question is empty"}
-    deadline_s = max(60, min(deadline_s, 86400))
-    meeting = await queries.create_meeting(question.strip(), from_agent, people, deadline_s)
-    meeting_id = str(meeting["id"])
-    await msg_send(
-        to=people,
-        subject=f"[Meeting] {question.strip()[:120]}",
-        body=(
-            f"{question.strip()}\n\n---\n"
-            f"Moderator: {from_agent} · Participants: {', '.join(people)} · "
-            f"Deadline: {meeting['deadline'].isoformat()}\n"
-            f"Answer: meeting_answer(meeting_id=\"{meeting_id}\", agent=<you>, answer=...). "
-            "Answer independently — the other answers stay hidden until everyone "
-            "has answered or the deadline passes. Disagreement on facts: bring a "
-            "measurement or a source."
-        ),
+    """Open a meeting: ask 2-5 agents one question, collect BLIND answers."""
+    return await _comms.open_meeting(
+        question=question,
+        participants=participants,
         from_agent=from_agent,
+        deadline_s=deadline_s,
         machine=machine,
-        thread_id=f"meeting:{meeting_id}",
     )
-    return {
-        "meeting_id": meeting_id,
-        "thread_id": f"meeting:{meeting_id}",
-        "participants": people,
-        "deadline": meeting["deadline"].isoformat(),
-    }
 
 
 @mcp.tool()
 async def meeting_answer(meeting_id: str, agent: str, answer: str) -> dict:
-    """Give (or revise) your blind answer to a meeting question.
-
-    Allowed until the reveal. When the last participant answers, the
-    moderator is notified that the answers are visible.
-
-    Args:
-        meeting_id: From the meeting message.
-        agent: Your agent name (must be a participant).
-        answer: Your position + reasoning.
-    """
-    meeting = await queries.get_meeting(meeting_id)
-    if meeting is None:
-        return {"error": f"meeting {meeting_id} not found"}
-    if agent not in meeting["participants"]:
-        return {"error": f"{agent} is not a participant of this meeting"}
-    if _meeting_revealed(meeting):
-        return {"error": "answers are already revealed — no more changes"}
-    if not answer.strip():
-        return {"error": "answer is empty"}
-    await queries.upsert_meeting_answer(meeting_id, agent, answer.strip())
-    meeting = await queries.get_meeting(meeting_id)
-    revealed = _meeting_revealed(meeting)
-    if revealed:
-        await msg_send(
-            to=meeting["moderator"],
-            subject=f"[Meeting] all answered: {meeting['question'][:100]}",
-            body=(
-                f"All {len(meeting['participants'])} answers are in. "
-                f"meeting_status(meeting_id=\"{meeting_id}\", agent=...) shows them; "
-                "close with meeting_close."
-            ),
-            from_agent="nobrainr",
-            thread_id=f"meeting:{meeting_id}",
-        )
-    return {"recorded": True, "revealed": revealed}
+    """Give (or revise) your blind answer to a meeting question."""
+    return await _comms.submit_meeting_answer(meeting_id=meeting_id, agent=agent, answer=answer)
 
 
 @mcp.tool()
 async def meeting_status(meeting_id: str, agent: str) -> dict:
-    """State of a meeting. Others' answers appear only after the reveal.
-
-    Args:
-        meeting_id: The meeting.
-        agent: Your agent name (before the reveal you see only your own answer).
-    """
-    meeting = await queries.get_meeting(meeting_id)
-    if meeting is None:
-        return {"error": f"meeting {meeting_id} not found"}
-    return _meeting_view(meeting, agent)
+    """State of a meeting. Others' answers appear only after the reveal."""
+    return await _comms.get_meeting_status(meeting_id=meeting_id, agent=agent)
 
 
 @mcp.tool()
@@ -5135,62 +4543,17 @@ async def meeting_close(
     dissent: list[str] | None = None,
     source_machine: str | None = None,
 ) -> dict:
-    """Close a revealed meeting and record the decision via decision_store.
-
-    Every participant's position becomes an alternative in the record;
-    dissent names who disagreed and why. Participants get a closing
-    message in the thread.
-
-    Args:
-        meeting_id: The meeting.
-        moderator: Must be the agent that opened it.
-        scope: Decision scope, e.g. 'bimavo/assistant'.
-        decision: One-sentence decision.
-        rationale: Why, referring to the positions.
-        dissent: e.g. ['recht: keeps rejecting X because Y'].
-        source_machine: Your machine.
-    """
-    meeting = await queries.get_meeting(meeting_id)
-    if meeting is None:
-        return {"error": f"meeting {meeting_id} not found"}
-    if moderator != meeting["moderator"]:
-        return {"error": f"only the moderator ({meeting['moderator']}) can close"}
-    if meeting["status"] == "closed":
-        return {"error": "meeting is already closed", "decision_ref": meeting.get("decision_ref")}
-    if not _meeting_revealed(meeting):
-        return {"error": "answers not revealed yet — wait for all answers or the deadline"}
-
-    positions = [f"{a['agent']}: {a['answer'][:500]}" for a in meeting["answers"]]
-    missing = [p for p in meeting["participants"] if p not in {a["agent"] for a in meeting["answers"]}]
-    constraints = [f"Question: {meeting['question'][:500]}"]
-    if missing:
-        constraints.append("No answer from: " + ", ".join(missing))
-    stored = await decision_store(
+    """Close a revealed meeting and record the decision via decision_store."""
+    return await _comms.close_meeting_with_decision(
+        meeting_id=meeting_id,
+        moderator=moderator,
         scope=scope,
         decision=decision,
-        rationale=rationale + (
-            "\n\nDissent:\n" + "\n".join(f"- {d}" for d in dissent) if dissent else ""
-        ),
-        constraints=constraints,
-        alternatives_rejected=positions,
-        tags=["meeting", f"meeting:{meeting_id}"],
+        rationale=rationale,
+        decision_writer=decision_store,
+        dissent=dissent,
         source_machine=source_machine,
     )
-    if "error" in stored:
-        return stored
-    # Fast lane gives the memory id; the queue id only when it fell back.
-    decision_ref = stored.get("memory_id") or stored.get("queue_id")
-    await queries.close_meeting(meeting_id, decision_ref)
-    await msg_send(
-        to=list(meeting["participants"]),
-        subject=f"[Meeting] decided: {decision[:120]}",
-        body=f"{decision}\n\n{rationale}" + (
-            "\n\nDissent recorded:\n" + "\n".join(f"- {d}" for d in dissent) if dissent else ""
-        ),
-        from_agent=moderator,
-        thread_id=f"meeting:{meeting_id}",
-    )
-    return {"closed": True, "decision_ref": decision_ref}
 
 
 # ──────────────────────────────────────────────

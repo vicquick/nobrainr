@@ -63,7 +63,6 @@
       <RouterLink to="/commonplace" class="lx-brand"><b>no</b>brainr</RouterLink>
       <div class="lx-hint" v-if="!entry && loaded">Drag to rotate <span class="lx-dot" /> Scroll to zoom</div>
       <div class="lx-corner">
-        <ThemeSwitch compact />
         <button class="pp-round" :aria-label="spinning ? 'Pause rotation' : 'Resume rotation'" @click="spinning = !spinning">
           <svg v-if="spinning" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
           <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 5l12 7-12 7z" /></svg>
@@ -163,7 +162,6 @@ import api from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { layout3d } from '@/composables/useForce3d'
 import { useTheme } from '@/composables/useTheme'
-import ThemeSwitch from '@/components/ThemeSwitch.vue'
 
 /* ── data ─────────────────────────────────────────────────────── */
 interface LexNode { id: string; name: string; degree: number; community: number }
@@ -376,7 +374,7 @@ let renderer: Three, scene: Three, camera: Three, controls: Three
 let spheres: Three, ring: Three, edgeLines: Three, sparks: Three
 let raf = 0
 let resizeObs: ResizeObserver | null = null
-let pos = new Float32Array(0)
+let pos: Float32Array<ArrayBufferLike> = new Float32Array(0)
 let radii = new Float32Array(0)
 let tone = new Float32Array(0)   // 0 = ink, 1 = paper
 let focus = -1

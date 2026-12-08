@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from nobrainr import scheduler_jobs
+from nobrainr.jobs import verification as scheduler_jobs
 from nobrainr.config import settings
 
 
@@ -56,9 +56,9 @@ async def test_searxng_primary_never_touches_brave_quota():
         patch.object(scheduler_jobs, "_yield_to_live_requests", AsyncMock()),
         patch.object(scheduler_jobs, "ollama_chat",
                      AsyncMock(side_effect=[triage, judge])),
-        patch("nobrainr.mcp.server._searxng_search_request", searx),
-        patch("nobrainr.mcp.server._brave_search_request", brave),
-        patch("nobrainr.mcp.server._count_web_search_use", AsyncMock()) as counter,
+        patch("nobrainr.services.web_search._searxng_search_request", searx),
+        patch("nobrainr.services.web_search._brave_search_request", brave),
+        patch("nobrainr.services.web_search._count_web_search_use", AsyncMock()) as counter,
         patch("nobrainr.crawler.client.crawl4ai_request", crawl),
     ):
         out = await scheduler_jobs.external_verify()
@@ -78,8 +78,8 @@ async def test_candidate_sql_invariants_and_unverifiable_stamp():
         patch.object(scheduler_jobs, "get_pool", AsyncMock(return_value=pool)),
         patch.object(scheduler_jobs, "_yield_to_live_requests", AsyncMock()),
         patch.object(scheduler_jobs, "ollama_chat", AsyncMock(return_value=triage)),
-        patch("nobrainr.mcp.server._brave_search_request", brave),
-        patch("nobrainr.mcp.server._count_web_search_use", AsyncMock()) as counter,
+        patch("nobrainr.services.web_search._brave_search_request", brave),
+        patch("nobrainr.services.web_search._count_web_search_use", AsyncMock()) as counter,
     ):
         out = await scheduler_jobs.external_verify()
 
@@ -108,8 +108,8 @@ async def test_internal_scope_never_reaches_the_web():
         patch.object(scheduler_jobs, "get_pool", AsyncMock(return_value=pool)),
         patch.object(scheduler_jobs, "_yield_to_live_requests", AsyncMock()),
         patch.object(scheduler_jobs, "ollama_chat", AsyncMock(return_value=triage)),
-        patch("nobrainr.mcp.server._brave_search_request", brave),
-        patch("nobrainr.mcp.server._count_web_search_use", AsyncMock()) as counter,
+        patch("nobrainr.services.web_search._brave_search_request", brave),
+        patch("nobrainr.services.web_search._count_web_search_use", AsyncMock()) as counter,
     ):
         out = await scheduler_jobs.external_verify()
 
@@ -148,9 +148,9 @@ async def test_searxng_empty_is_unverifiable_never_brave():
         patch.object(scheduler_jobs, "get_pool", AsyncMock(return_value=pool)),
         patch.object(scheduler_jobs, "_yield_to_live_requests", AsyncMock()),
         patch.object(scheduler_jobs, "ollama_chat", AsyncMock(side_effect=[triage])),
-        patch("nobrainr.mcp.server._searxng_search_request", AsyncMock(return_value=[])),
-        patch("nobrainr.mcp.server._brave_search_request", brave),
-        patch("nobrainr.mcp.server._count_web_search_use", AsyncMock()) as counter,
+        patch("nobrainr.services.web_search._searxng_search_request", AsyncMock(return_value=[])),
+        patch("nobrainr.services.web_search._brave_search_request", brave),
+        patch("nobrainr.services.web_search._count_web_search_use", AsyncMock()) as counter,
     ):
         out = await scheduler_jobs.external_verify()
     assert out["searched"] == 1

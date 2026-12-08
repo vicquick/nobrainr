@@ -167,6 +167,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import api from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
+import { toRoman as roman, escapeHtml, escapeRegex } from '@/utils/format'
 
 interface LibDoc { ref: string; source_type: string; chunks: number; chars: number; first_summary: string | null; original_url: string | null }
 interface Chunk { id: string; content: string; summary: string | null; trust_score: number | null }
@@ -210,20 +211,11 @@ function prettyRef(ref: string): string {
 function kchars(n: number): string {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`
 }
-const ROMANS: [number, string][] = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]
-function roman(n: number): string {
-  let out = ''
-  for (const [v, s] of ROMANS) while (n >= v) { out += s; n -= v }
-  return out
-}
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
 function highlight(content: string): string {
   const safe = escapeHtml(content)
   const q = withinQuery.value.trim()
   if (q.length < 2) return safe
-  const rx = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
+  const rx = new RegExp(`(${escapeRegex(q)})`, 'gi')
   return safe.replace(rx, '<mark class="folio-mark">$1</mark>')
 }
 

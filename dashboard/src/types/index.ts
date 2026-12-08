@@ -61,6 +61,32 @@ export interface GraphData {
   edges: Array<{ data: { id: string; source: string; target: string; label: string; confidence: number } }>
 }
 
+export interface CommunityNode {
+  data: {
+    id: string
+    community_id: number
+    label: string
+    x: number
+    y: number
+    size: number
+    type: string
+    color: string
+    summary: string
+    member_count: number
+    top_entities: Array<{ name: string; type: string; mentions: number }>
+    key_topics: string[]
+  }
+}
+
+export interface CommunityEdge {
+  data: { id: string; source: string; target: string; weight: number }
+}
+
+export interface CommunityGraphData {
+  nodes: CommunityNode[]
+  edges: CommunityEdge[]
+}
+
 export interface Stats {
   total_memories: number
   total_entities: number

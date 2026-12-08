@@ -67,6 +67,7 @@ import { staggerStyle } from '@/composables/useStaggerIndex'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
 import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
+import { formatDate as formatDateUtil } from '@/utils/format'
 
 const route = useRoute()
 const conv = ref<any>(null)
@@ -100,10 +101,7 @@ function renderedContent(m: any): string {
 }
 
 function formatDate(s?: string) {
-  if (!s) return ''
-  return new Date(s).toLocaleDateString('en-GB', {
-    year: 'numeric', month: 'long', day: 'numeric',
-  })
+  return formatDateUtil(s, { month: 'long' })
 }
 
 async function load(silent = false) {

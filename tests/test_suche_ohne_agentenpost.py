@@ -187,7 +187,7 @@ async def test_recent_list_can_leave_messages_out():
 
 async def test_inbox_reads_messages_of_any_tier_and_age():
     verbindung = _Verbindung()
-    with patch.object(queries, "get_pool", AsyncMock(return_value=_Pool(verbindung))):
+    with patch("nobrainr.db.pool.get_pool", AsyncMock(return_value=_Pool(verbindung))):
         await queries.fetch_agent_inbox("vpsfixer", thread_id="01a1de43")
     (sql, params), = verbindung.aufrufe
     assert "category = 'agent-comm'" in sql

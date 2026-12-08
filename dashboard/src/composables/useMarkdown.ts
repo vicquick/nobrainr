@@ -43,20 +43,11 @@ const ALLOWED_TAGS = [
   'input', // task-list checkboxes
 ]
 
+import { escapeHtml } from '@/utils/format'
+
 const ALLOWED_ATTR = ['href', 'title', 'target', 'rel', 'class', 'type', 'checked', 'disabled']
 
 const HAS_MARKDOWN_RE = /[#*_`[>]|^\s*-\s|^\s*\d+\.\s/m
-
-const HTML_ENTITIES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-}
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch])
-}
 
 export function looksLikeMarkdown(text: string): boolean {
   if (!text) return false

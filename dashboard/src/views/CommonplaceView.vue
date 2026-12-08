@@ -207,95 +207,12 @@
             </div>
 
             <!-- Origin -->
-            <div v-show="activeDetailTab === 'origin'" class="pa-4">
-              <div v-if="originLoading" class="d-flex align-center justify-center pa-8">
-                <v-progress-circular indeterminate size="20" color="amber-darken-2" />
-                <span class="ml-3 text-caption" style="color: var(--cp-muted);">Tracing source…</span>
-              </div>
-              <div v-else-if="originError" class="text-center pa-6">
-                <v-icon icon="mdi-alert-circle-outline" color="error" size="24" class="mb-2 d-block mx-auto" />
-                <div class="text-caption text-medium-emphasis">{{ originError }}</div>
-              </div>
-              <template v-else-if="origin">
-                <!-- Conversation -->
-                <template v-if="origin.origin_kind === 'conversation' && origin.conversation">
-                  <div class="cp-origin-header mb-3">
-                    <div class="d-flex align-center ga-2 mb-1">
-                      <v-icon icon="mdi-chat-processing-outline" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption font-weight-medium" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.conversation.title }}</span>
-                    </div>
-                    <div class="d-flex ga-3 text-caption" style="color: var(--cp-muted);">
-                      <span v-if="origin.conversation.model">{{ origin.conversation.model }}</span>
-                      <span v-if="origin.conversation.original_date">{{ formatOriginalDate(origin.conversation.original_date) }}</span>
-                      <span>{{ origin.conversation.message_count }} messages</span>
-                      <span style="color: rgba(200,169,110,0.7);">window {{ origin.conversation.window_index + 1 }}/{{ origin.conversation.total_windows }}</span>
-                    </div>
-                  </div>
-                  <div class="cp-conversation-thread" ref="threadEl">
-                    <template v-for="(msg, idx) in visibleMessages" :key="idx">
-                      <details v-if="msg.role === 'tool'" class="cp-tool-details mb-1" :class="{ 'cp-win-highlight': isInWindow(msg._globalIdx, origin.conversation) }">
-                        <summary class="text-caption" style="cursor: pointer; padding: 4px 8px; list-style: none; display: flex; align-items: center; gap: 4px; color: var(--cp-muted);">
-                          <v-icon size="10">mdi-wrench-outline</v-icon> Tool output ({{ charCount(msg.content) }} chars)
-                        </summary>
-                        <pre class="cp-msg-content cp-tool-content mt-1">{{ msg.content }}</pre>
-                      </details>
-                      <div v-else class="cp-msg-bubble mb-2" :class="[`cp-role-${msg.role}`, { 'cp-win-highlight': isInWindow(msg._globalIdx, origin.conversation) }]" :data-msg-idx="msg._globalIdx">
-                        <div class="cp-msg-label">
-                          <span>{{ msg.role === 'user' ? 'You' : 'Assistant' }}</span>
-                          <span v-if="msg.timestamp" class="ml-2" style="opacity: 0.35;">{{ formatMsgTime(msg.timestamp) }}</span>
-                          <span v-if="isInWindow(msg._globalIdx, origin.conversation)" class="cp-distilled-chip ml-2">distilled</span>
-                        </div>
-                        <pre class="cp-msg-content">{{ msg.content }}</pre>
-                      </div>
-                    </template>
-                    <div v-if="!showAllMessages && origin.conversation.messages.length > 30" class="text-center mt-3">
-                      <button class="cp-show-all-btn" @click="showAllMessages = true">Show all {{ origin.conversation.messages.length }} messages</button>
-                    </div>
-                  </div>
-                </template>
-
-                <!-- Document chunks -->
-                <template v-else-if="origin.origin_kind === 'document_chunk' && origin.document">
-                  <div class="cp-origin-header mb-3">
-                    <div class="d-flex align-center ga-2 mb-1">
-                      <v-icon icon="mdi-file-document-outline" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption font-weight-medium text-truncate" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.document.file_path || origin.document.document_title || 'Document' }}</span>
-                    </div>
-                    <div class="text-caption" style="color: var(--cp-muted);">Chunk {{ origin.document.chunk_index + 1 }} of {{ origin.document.chunk_total }}</div>
-                    <div v-if="origin.document.contextual_prefix" class="mt-2 text-caption" style="color: var(--cp-muted); font-style: italic;">{{ origin.document.contextual_prefix }}</div>
-                  </div>
-                  <div class="cp-chunk-pane">
-                    <div v-for="chunk in origin.document.chunks" :key="chunk.chunk_index" class="cp-chunk-block" :class="{ 'cp-chunk-current': chunk.is_current }">
-                      <div class="cp-chunk-label">§ {{ chunk.chunk_index + 1 }}<span v-if="chunk.is_current" class="cp-distilled-chip ml-2">this memory</span></div>
-                      <pre class="cp-chunk-text">{{ chunk.content }}</pre>
-                    </div>
-                  </div>
-                </template>
-
-                <!-- Self / derived -->
-                <template v-else-if="origin.origin_kind === 'self' || origin.origin_kind === 'derived'">
-                  <div class="cp-origin-header mb-3">
-                    <div class="d-flex align-center ga-2">
-                      <v-icon :icon="origin.origin_kind === 'derived' ? 'mdi-merge' : 'mdi-file-outline'" size="13" style="color: var(--cp-gold); opacity: 0.7;" />
-                      <span class="text-caption" style="color: rgba(var(--cp-ink-rgb), 0.85);">{{ origin.origin_kind === 'derived' ? 'Synthesised from multiple sources' : origin.source_type }}</span>
-                    </div>
-                  </div>
-                  <pre class="cp-body-text" style="font-size: 13px; opacity: 0.8;">{{ origin.self_content }}</pre>
-                </template>
-
-                <!-- No source -->
-                <template v-else>
-                  <div class="text-center pa-8">
-                    <div style="font-family: Georgia, serif; font-size: 32px; color: var(--cp-gold); opacity: 0.1; line-height: 1;">∅</div>
-                    <div class="text-caption text-medium-emphasis mt-2">No source record for {{ origin.source_type }}</div>
-                  </div>
-                </template>
-              </template>
-              <div v-else class="text-center pa-8">
-                <div style="font-family: Georgia, serif; font-size: 32px; color: var(--cp-gold); opacity: 0.1; line-height: 1;">↑</div>
-                <div class="text-caption" style="color: var(--cp-muted); margin-top: 6px;">Click Origin to trace this entry</div>
-              </div>
-            </div>
+            <MemoryOriginPane
+              v-if="detailMemory"
+              v-show="activeDetailTab === 'origin'"
+              :memory-id="detailMemory.id"
+              :active="activeDetailTab === 'origin'"
+            />
           </div>
         </template>
         <div v-else class="d-flex align-center justify-center fill-height">
@@ -310,10 +227,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import WhatsNew from '@/components/WhatsNew.vue'
+import MemoryOriginPane from '@/components/MemoryOriginPane.vue'
 import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
+import { toRoman, formatDate } from '@/utils/format'
 
 interface Chapter {
   community_id: number
@@ -342,11 +261,6 @@ interface Entry {
   community_id?: number
 }
 
-interface ConvMessage { role: string; content: string; timestamp?: number; _globalIdx: number }
-interface OriginConv { title: string; model?: string; original_date?: string; message_count: number; messages: any[]; window_index: number; total_windows: number; window_start: number; window_end: number }
-interface OriginDoc { file_path?: string; document_title?: string; chunk_index: number; chunk_total: number; contextual_prefix?: string; chunks: any[] }
-interface Origin { memory_id: string; source_type: string; origin_kind: string; conversation?: OriginConv; document?: OriginDoc; self_content?: string; self_metadata?: Record<string, unknown> }
-
 const chapters = ref<Chapter[]>([])
 const entries = ref<Entry[]>([])
 const selectedChapter = ref<Chapter | null>(null)
@@ -368,32 +282,8 @@ const searchMode = ref(false)
 const searchHits = ref<Entry[]>([])
 const searchError = ref('')
 const activeDetailTab = ref('details')
-const origin = ref<Origin | null>(null)
-const originLoading = ref(false)
-const originError = ref('')
-const showAllMessages = ref(false)
-const threadEl = ref<HTMLElement | null>(null)
 
 let searchTimer: ReturnType<typeof setTimeout>
-
-const ROMAN = [
-  [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
-  [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
-  [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-] as [number, string][]
-
-function toRoman(n: number): string {
-  let result = ''
-  for (const [val, sym] of ROMAN) {
-    while (n >= val) { result += sym; n -= val }
-  }
-  return result
-}
-
-function formatDate(iso: string | null): string {
-  if (!iso) return ''
-  return new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })
-}
 
 async function fetchChapters(q = '', silent = false) {
   if (!silent) loadingChapters.value = true
@@ -411,7 +301,6 @@ async function selectChapter(ch: Chapter) {
   selectedEntry.value = null
   detailMemory.value = null
   detailEntities.value = []
-  origin.value = null
   activeDetailTab.value = 'details'
 
   if (searchMode.value) {
@@ -432,9 +321,6 @@ async function selectChapter(ch: Chapter) {
 async function selectEntry(entry: Entry) {
   selectedEntry.value = entry
   activeDetailTab.value = 'details'
-  origin.value = null
-  originError.value = ''
-  showAllMessages.value = false
   loadingDetail.value = true
   try {
     const data = await api.getJson<{ memory: any; entities?: any[] }>(`/api/memories/${entry.id}`)
@@ -445,41 +331,8 @@ async function selectEntry(entry: Entry) {
   }
 }
 
-const visibleMessages = computed<ConvMessage[]>(() => {
-  if (!origin.value?.conversation) return []
-  const msgs = origin.value.conversation.messages.map((m: any, i: number) => ({ ...m, _globalIdx: i }))
-  if (showAllMessages.value) return msgs
-  const { window_start, window_end } = origin.value.conversation
-  const PAD = 5
-  return msgs.slice(Math.max(0, window_start - PAD), Math.min(msgs.length - 1, window_end + PAD) + 1)
-})
-
-function isInWindow(idx: number, conv: OriginConv) { return idx >= conv.window_start && idx <= conv.window_end }
-function charCount(s: string) { return (s || '').length }
-function formatOriginalDate(iso: string) { try { return new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }) } catch { return iso } }
-function formatMsgTime(ts: number) { try { return new Date(ts * 1000).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' }) } catch { return '' } }
-
-async function loadOrigin() {
-  if (!detailMemory.value || origin.value || originLoading.value) return
-  originLoading.value = true
-  originError.value = ''
-  try {
-    origin.value = await api.getJson(`/api/memories/${detailMemory.value.id}/origin`)
-    if (origin.value?.origin_kind === 'conversation') {
-      await nextTick()
-      const el = threadEl.value?.querySelector('[data-msg-idx]') as HTMLElement | null
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
-  } catch (e: unknown) {
-    originError.value = e instanceof Error ? e.message : 'Failed to load origin'
-  } finally {
-    originLoading.value = false
-  }
-}
-
 function onDetailTabChange(tab: string) {
   activeDetailTab.value = tab
-  if (tab === 'origin') loadOrigin()
 }
 
 async function runSearch(q: string) {

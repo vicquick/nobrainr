@@ -13,22 +13,9 @@
  * loose, not full-text-tokenized.
  */
 
-const HTML_ENTITIES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-}
+import { escapeHtml, escapeRegex } from '@/utils/format'
 
-export function escapeHtml(s: string): string {
-  if (!s) return ''
-  return s.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch])
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+export { escapeHtml }
 
 /**
  * Returns an HTML string with query tokens wrapped in
