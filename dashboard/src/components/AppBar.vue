@@ -132,6 +132,7 @@ import { useDisplay } from 'vuetify'
 import { useStatsStore } from '@/stores/stats'
 import { useChatStore } from '@/stores/chat'
 import { useCountUp } from '@/composables/useCountUp'
+import { useLiveRefresh } from '@/composables/useSSE'
 import ThemeSwitch from '@/components/ThemeSwitch.vue'
 
 const route = useRoute()
@@ -151,6 +152,12 @@ function isLinkActive(to: string): boolean {
 const memoriesTicker  = useCountUp(computed(() => statsStore.stats?.total_memories  ?? 0))
 const entitiesTicker  = useCountUp(computed(() => statsStore.stats?.total_entities  ?? 0))
 const relationsTicker = useCountUp(computed(() => statsStore.stats?.total_relations ?? 0))
+
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted', 'entities_changed', 'artifact_stored'],
+  () => statsStore.fetchStats({ force: true }),
+  { debounceMs: 2500 }
+)
 
 const navLinks = [
   { to: '/lexicon', label: 'Lexicon', icon: 'mdi-alphabetical-variant' },

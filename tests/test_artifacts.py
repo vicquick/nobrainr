@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -418,11 +418,13 @@ async def test_store_versioning_idempotency_and_memory_supersede():
     ])
     supersede_mock = AsyncMock(return_value=True)
 
+    publish_mock = MagicMock()
     with (
         patch("nobrainr.services.artifacts.get_pool", new=AsyncMock(return_value=pool)),
         patch("nobrainr.services.artifacts._embed_safe", new=AsyncMock(return_value=[0.1] * 4)),
         patch("nobrainr.services.artifacts.queries.store_memory", new=store_mem_mock),
         patch("nobrainr.services.artifacts.queries.supersede_memory", new=supersede_mock),
+        patch("nobrainr.services.artifacts.publish", new=publish_mock),
     ):
         # 1. Create v1
         r1 = await artifact_store(
@@ -493,3 +495,7 @@ async def test_store_versioning_idempotency_and_memory_supersede():
         vers = await list_artifact_versions("umbau-test")
         assert [v["version"] for v in vers] == [2, 1]
         assert vers[0]["change_note"] == "updated layout"
+        assert publish_mock.call_args_list == [
+            (("artifact_stored", {"slug": "umbau-test", "version": 1, "status": "created"}), {}),
+            (("artifact_stored", {"slug": "umbau-test", "version": 2, "status": "updated"}), {}),
+        ]

@@ -160,6 +160,7 @@
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import api from '@/api/client'
+import { useLiveRefresh } from '@/composables/useSSE'
 import { layout3d } from '@/composables/useForce3d'
 import { useTheme } from '@/composables/useTheme'
 import ThemeSwitch from '@/components/ThemeSwitch.vue'
@@ -671,6 +672,16 @@ async function load() {
 watch(theme, () => nextTick(paint))
 watch(hoverIndex, i => { if (canvasRef.value) canvasRef.value.title = i >= 0 ? nodes.value[i]?.name || '' : '' })
 watch(detail, d => { if (d && entry.value && entry.value.name === '…') entry.value.name = d.entity.name })
+
+useLiveRefresh(
+  ['entities_changed'],
+  () => {
+    if (entry.value) {
+      void loadDetail(entry.value)
+    }
+  },
+  { debounceMs: 3000 }
+)
 
 onMounted(() => {
   rootRef.value?.focus({ preventScroll: true })

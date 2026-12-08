@@ -166,6 +166,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import api from '@/api/client'
+import { useLiveRefresh } from '@/composables/useSSE'
 
 interface LibDoc { ref: string; source_type: string; chunks: number; chars: number; first_summary: string | null; original_url: string | null }
 interface Chunk { id: string; content: string; summary: string | null; trust_score: number | null }
@@ -226,13 +227,13 @@ function highlight(content: string): string {
   return safe.replace(rx, '<mark class="folio-mark">$1</mark>')
 }
 
-async function loadCatalog() {
-  loadingDocs.value = true
+async function loadCatalog(silent = false) {
+  if (!silent) loadingDocs.value = true
   try {
     const { data } = await api.get('/api/library')
     documents.value = data.documents
   } finally {
-    loadingDocs.value = false
+    if (!silent) loadingDocs.value = false
   }
 }
 
@@ -298,6 +299,12 @@ async function flashChunk(chunkId: string) {
 }
 
 watch(withinQuery, () => { /* re-render via computed highlight */ })
+
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted'],
+  () => loadCatalog(true),
+  { debounceMs: 2500 }
+)
 
 loadCatalog()
 </script>

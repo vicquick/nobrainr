@@ -65,6 +65,7 @@ import { useRoute } from 'vue-router'
 import Dotty from '@/components/Dotty.vue'
 import { staggerStyle } from '@/composables/useStaggerIndex'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
+import { useLiveRefresh } from '@/composables/useSSE'
 
 const route = useRoute()
 const conv = ref<any>(null)
@@ -104,17 +105,23 @@ function formatDate(s?: string) {
   })
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     const r = await fetch(`/api/conversations/${route.params.id}`)
     if (r.ok) conv.value = await r.json()
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
-onMounted(load)
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted'],
+  () => load(true),
+  { debounceMs: 1200 }
+)
+
+onMounted(() => load(false))
 </script>
 
 <style scoped>

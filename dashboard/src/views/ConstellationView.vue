@@ -127,6 +127,7 @@
  */
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { RouterLink } from 'vue-router'
+import { useLiveRefresh } from '@/composables/useSSE'
 import {
   Application, Container, Graphics, Text, TextStyle, Circle,
   Mesh, MeshGeometry, Shader, GlProgram, Buffer, BufferUsage,
@@ -744,6 +745,17 @@ function seek() {
         .scale(k),
     )
 }
+
+useLiveRefresh(
+  ['entities_changed'],
+  () => {
+    if (!destroyed && !dragging && !pinnedFocus.value) {
+      teardown()
+      void load()
+    }
+  },
+  { debounceMs: 8000 }
+)
 
 onMounted(load)
 onUnmounted(() => { destroyed = true; teardown() })

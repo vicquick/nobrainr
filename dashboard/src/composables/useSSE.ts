@@ -56,3 +56,74 @@ export function useSSE(handler: SSEHandler) {
 
   return { connected }
 }
+
+export interface LiveRefreshOptions {
+  /** Debounce window for bursty SSE events (ms). Defaults to 1000. */
+  debounceMs?: number
+}
+
+/**
+ * Subscribe a view's refresh callback to matching SSE event types.
+ * - Debounces rapid event bursts into a single reload.
+ * - Defers reloads while the browser tab is hidden and flushes once on return.
+ * - Cleans up timers, visibility listeners, and SSE handlers on unmount.
+ */
+export function useLiveRefresh(
+  eventTypes: readonly string[],
+  onRefresh: (lastEvent: SSEEvent) => void | Promise<void>,
+  options: LiveRefreshOptions = {}
+) {
+  const debounceMs = options.debounceMs ?? 1000
+  const allowed = new Set(eventTypes)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pendingEvent: SSEEvent | null = null
+
+  function flush() {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const evt = pendingEvent
+    pendingEvent = null
+    if (!evt) return
+    void onRefresh(evt)
+  }
+
+  function schedule(evt: SSEEvent) {
+    pendingEvent = evt
+    if (typeof document !== 'undefined' && document.hidden) {
+      return
+    }
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(flush, debounceMs)
+  }
+
+  function onVisibilityChange() {
+    if (typeof document !== 'undefined' && !document.hidden && pendingEvent) {
+      flush()
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+
+  const sse = useSSE((evt) => {
+    if (allowed.size === 0 || allowed.has(evt.type)) {
+      schedule(evt)
+    }
+  })
+
+  onUnmounted(() => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    pendingEvent = null
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  })
+
+  return sse
+}
