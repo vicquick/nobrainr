@@ -14,8 +14,8 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from nobrainr import scheduler_jobs
-from nobrainr.scheduler_jobs import _accuracy, _factcheck_card, _probe_verdict
+from nobrainr.jobs import verification as scheduler_jobs
+from nobrainr.jobs.verification import _accuracy, _factcheck_card, _probe_verdict
 
 
 # ──────────────────────────────────────────────

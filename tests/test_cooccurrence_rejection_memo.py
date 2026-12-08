@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from nobrainr import scheduler_jobs
+from nobrainr.jobs import graph as scheduler_jobs
 from nobrainr.config import settings
 
 

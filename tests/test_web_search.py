@@ -17,6 +17,7 @@ import pytest
 
 from nobrainr.config import settings
 from nobrainr.mcp import server as mcp_server
+from nobrainr.services import web_search as web_search_svc
 
 
 def _unwrap(fn):
@@ -45,7 +46,7 @@ def _brave_payload(results: list[dict]) -> dict:
 async def test_missing_key_returns_error_without_http():
     with (
         patch.object(settings, "brave_api_key", ""),
-        patch.object(mcp_server, "_brave_search_request", AsyncMock()) as req,
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock()) as req,
     ):
         out = await web_search(query="anything")
     assert "error" in out
@@ -67,7 +68,7 @@ async def test_result_mapping():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(
-            mcp_server, "_brave_search_request", AsyncMock(return_value=payload)
+            web_search_svc, "_brave_search_request", AsyncMock(return_value=payload)
         ) as req,
     ):
         out = await web_search(query="crawl4ai github", count=3)
@@ -97,7 +98,7 @@ async def test_snippets_are_sanitized():
     )
     with (
         patch.object(settings, "brave_api_key", "k"),
-        patch.object(mcp_server, "_brave_search_request", AsyncMock(return_value=payload)),
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock(return_value=payload)),
     ):
         out = await web_search(query="q")
 
@@ -113,7 +114,7 @@ async def test_count_clamped_and_filters_passed():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(
-            mcp_server,
+            web_search_svc,
             "_brave_search_request",
             AsyncMock(return_value=_brave_payload([])),
         ) as req,
@@ -132,7 +133,7 @@ async def test_http_error_surfaces_as_dict():
     err = httpx.HTTPStatusError("429", request=resp.request, response=resp)
     with (
         patch.object(settings, "brave_api_key", "k"),
-        patch.object(mcp_server, "_brave_search_request", AsyncMock(side_effect=err)),
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock(side_effect=err)),
     ):
         out = await web_search(query="q")
     assert out["error"] == "brave api HTTP 429"
@@ -143,7 +144,7 @@ async def test_transport_error_surfaces_as_dict():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(
-            mcp_server,
+            web_search_svc,
             "_brave_search_request",
             AsyncMock(side_effect=httpx.ConnectError("boom")),
         ),
@@ -161,9 +162,9 @@ async def test_quota_exhausted_blocks_before_brave():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 100),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=100)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock()) as counter,
-        patch.object(mcp_server, "_brave_search_request", AsyncMock()) as req,
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=100)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock()) as counter,
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock()) as req,
     ):
         out = await web_search(query="q")
     assert out["error"] == "monthly web_search quota exhausted"
@@ -178,10 +179,10 @@ async def test_quota_reported_in_success_response():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 100),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=6)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock(return_value=7)),
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=6)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock(return_value=7)),
         patch.object(
-            mcp_server, "_brave_search_request",
+            web_search_svc, "_brave_search_request",
             AsyncMock(return_value=_brave_payload([])),
         ),
     ):
@@ -193,11 +194,11 @@ async def test_accounting_failure_never_blocks_search():
     with (
         patch.object(settings, "brave_api_key", "k"),
         patch.object(
-            mcp_server, "_web_search_month_usage",
+            web_search_svc, "_web_search_month_usage",
             AsyncMock(side_effect=RuntimeError("db down")),
         ),
         patch.object(
-            mcp_server, "_brave_search_request",
+            web_search_svc, "_brave_search_request",
             AsyncMock(return_value=_brave_payload([])),
         ) as req,
     ):
@@ -212,10 +213,10 @@ async def test_cap_zero_disables_block_but_counts():
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 0),
         patch.object(
-            mcp_server, "_count_web_search_use", AsyncMock(return_value=99999)
+            web_search_svc, "_count_web_search_use", AsyncMock(return_value=99999)
         ) as counter,
         patch.object(
-            mcp_server, "_brave_search_request",
+            web_search_svc, "_brave_search_request",
             AsyncMock(return_value=_brave_payload([])),
         ),
     ):
@@ -234,10 +235,10 @@ async def test_searxng_hit_never_counts_or_calls_brave():
     with (
         patch.object(settings, "searxng_url", "http://searxng:8080"),
         patch.object(settings, "brave_api_key", "k"),
-        patch.object(mcp_server, "_searxng_search_request", AsyncMock(return_value=raw)),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock()) as usage,
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock()) as counter,
-        patch.object(mcp_server, "_brave_search_request", AsyncMock()) as req,
+        patch.object(web_search_svc, "_searxng_search_request", AsyncMock(return_value=raw)),
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock()) as usage,
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock()) as counter,
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock()) as req,
     ):
         out = await web_search(query="q")
     assert out["source"] == "searxng" and out["count"] == 1
@@ -251,10 +252,10 @@ async def test_searxng_empty_is_an_answer_never_brave():
     with (
         patch.object(settings, "searxng_url", "http://searxng:8080"),
         patch.object(settings, "brave_api_key", "k"),
-        patch.object(mcp_server, "_searxng_search_request", AsyncMock(return_value=[])),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock()) as usage,
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock()) as counter,
-        patch.object(mcp_server, "_brave_search_request", AsyncMock()) as req,
+        patch.object(web_search_svc, "_searxng_search_request", AsyncMock(return_value=[])),
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock()) as usage,
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock()) as counter,
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock()) as req,
     ):
         out = await web_search(query="q")
     assert out["source"] == "searxng" and out["count"] == 0 and out["results"] == []
@@ -268,10 +269,10 @@ async def test_searxng_error_falls_back_to_brave():
         patch.object(settings, "searxng_url", "http://searxng:8080"),
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 100),
-        patch.object(mcp_server, "_searxng_search_request", AsyncMock(side_effect=httpx.ConnectError("x"))),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=3)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock(return_value=4)) as counter,
-        patch.object(mcp_server, "_brave_search_request",
+        patch.object(web_search_svc, "_searxng_search_request", AsyncMock(side_effect=httpx.ConnectError("x"))),
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=3)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock(return_value=4)) as counter,
+        patch.object(web_search_svc, "_brave_search_request",
                      AsyncMock(return_value=_brave_payload([{"title": "T", "url": "https://e.org"}]))),
     ):
         out = await web_search(query="q")
@@ -284,9 +285,9 @@ async def test_month_cap_reports_searxng_state_without_counting():
         patch.object(settings, "searxng_url", "http://searxng:8080"),
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 100),
-        patch.object(mcp_server, "_searxng_search_request", AsyncMock(side_effect=httpx.ConnectError("x"))),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=100)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock()) as counter,
+        patch.object(web_search_svc, "_searxng_search_request", AsyncMock(side_effect=httpx.ConnectError("x"))),
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=100)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock()) as counter,
     ):
         out = await web_search(query="q")
     assert out["error"] == "monthly web_search quota exhausted"
@@ -299,10 +300,10 @@ async def test_day_cap_blocks_brave_before_any_call():
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 1000),
         patch.object(settings, "brave_daily_query_cap", 40),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=100)),
-        patch.object(mcp_server, "_web_search_day_usage", AsyncMock(return_value=40)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock()) as counter,
-        patch.object(mcp_server, "_brave_search_request", AsyncMock()) as req,
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=100)),
+        patch.object(web_search_svc, "_web_search_day_usage", AsyncMock(return_value=40)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock()) as counter,
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock()) as req,
     ):
         out = await web_search(query="q")
     assert out["error"] == "daily Brave cap reached"
@@ -316,10 +317,10 @@ async def test_day_cap_below_limit_lets_brave_through():
         patch.object(settings, "brave_api_key", "k"),
         patch.object(settings, "brave_monthly_query_cap", 1000),
         patch.object(settings, "brave_daily_query_cap", 40),
-        patch.object(mcp_server, "_web_search_month_usage", AsyncMock(return_value=100)),
-        patch.object(mcp_server, "_web_search_day_usage", AsyncMock(return_value=39)),
-        patch.object(mcp_server, "_count_web_search_use", AsyncMock(return_value=101)),
-        patch.object(mcp_server, "_brave_search_request", AsyncMock(return_value=_brave_payload([]))) as req,
+        patch.object(web_search_svc, "_web_search_month_usage", AsyncMock(return_value=100)),
+        patch.object(web_search_svc, "_web_search_day_usage", AsyncMock(return_value=39)),
+        patch.object(web_search_svc, "_count_web_search_use", AsyncMock(return_value=101)),
+        patch.object(web_search_svc, "_brave_search_request", AsyncMock(return_value=_brave_payload([]))) as req,
     ):
         out = await web_search(query="q")
     assert out["source"] == "brave"
@@ -331,7 +332,7 @@ async def test_source_is_logged(caplog):
     with (
         caplog.at_level("INFO", logger=mcp_server.logger.name),
         patch.object(settings, "searxng_url", "http://searxng:8080"),
-        patch.object(mcp_server, "_searxng_search_request", AsyncMock(return_value=raw)),
+        patch.object(web_search_svc, "_searxng_search_request", AsyncMock(return_value=raw)),
     ):
         await web_search(query="q")
     assert "web_search source=searxng results=1" in caplog.text
