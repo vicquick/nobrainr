@@ -47,14 +47,26 @@ import json
 import logging
 import os
 import random
-import re
 import stat
 import time
+from contextlib import asynccontextmanager
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import httpx
 
 from nobrainr.config import settings
+from nobrainr.extraction.json_salvage import (
+    _JS_KEY_RE,  # noqa: F401
+    _NL_ACTION_RE,  # noqa: F401
+    _NL_DECISION_RE,  # noqa: F401
+    extract_json as _extract_json,
+    normalize_list as _normalize_list,  # noqa: F401
+    quote_js_keys as _quote_js_keys,  # noqa: F401
+    salvage_nl_decision as _salvage_nl_decision,  # noqa: F401
+    try_parse as _try_parse,  # noqa: F401
+    wrap_schema_strict as _wrap_schema_strict,
+)
 
 logger = logging.getLogger("nobrainr")
 
@@ -93,6 +105,43 @@ _LIVE_COOLDOWN_POLL_S: float = 0.5
 _live_park_done: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "nobrainr_live_park_done", default=False,
 )
+
+def copy_context_without_live_park() -> contextvars.Context:
+    """Return a copy of the current context with the batch pre-park flag cleared.
+
+    Used when spawning fire-and-forget background tasks from inside a
+    pre-parked write-queue row so the child task does not inherit the parent's
+    already-parked state and bypass live-GPU yielding.
+    """
+    ctx = contextvars.copy_context()
+    ctx.run(_live_park_done.set, False)
+    return ctx
+
+
+@asynccontextmanager
+async def pre_park_for_batch(
+    caller_kind: str = "scheduler",
+    *,
+    max_wait_s: float | None = None,
+):
+    """Pre-park once before a bounded batch row, then mark ``_live_park_done``
+    so inner LLM calls do not park a second time inside the row timeout."""
+    park_token = None
+    try:
+        if not (
+            settings.llm_remote_mode == "split"
+            and split_prefers_remote(caller_kind)
+        ):
+            await wait_for_live_quiet(caller_kind, max_wait_s=max_wait_s)
+        park_token = _live_park_done.set(True)
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        if park_token is not None:
+            _live_park_done.reset(park_token)
+
 
 # Scheduler-in-flight gauge (2026-05-01).
 # Architectural commitment: live retrieval NEVER queues at llama-server.
@@ -216,7 +265,7 @@ def _warn_gpu_yield_unavailable(exc: Exception) -> None:
     )
 
 
-def _direct_slots_url(proxy: str | None) -> str | None:
+def direct_slots_url(proxy: str | None) -> str | None:
     """llama-server's own /slots for a resident model, bypassing llama-swap.
 
     /running reports each model's upstream as ``http://localhost:<port>``
@@ -228,6 +277,10 @@ def _direct_slots_url(proxy: str | None) -> str | None:
     if not (port and host):
         return None
     return f"http://{host}:{port}/slots"
+
+
+# Backwards-compatible alias
+_direct_slots_url = direct_slots_url
 
 
 async def _poll_gpu_yield_once() -> None:
@@ -594,6 +647,13 @@ async def _wait_for_gpu_lease() -> None:
         await asyncio.sleep(settings.gpu_yield_poll_s)
 
 
+async def wait_for_live_quiet(
+    caller_kind: str, max_wait_s: float | None = None,
+) -> None:
+    """Public alias for ``_wait_for_live_quiet``."""
+    return await _wait_for_live_quiet(caller_kind, max_wait_s=max_wait_s)
+
+
 async def _wait_for_live_quiet(
     caller_kind: str, max_wait_s: float | None = None,
 ) -> None:
@@ -861,7 +921,7 @@ def fact_extraction_blackout_seconds(now: _dt.datetime | None = None) -> float:
     )
 
 
-def _in_night_window(now: _dt.datetime | None = None) -> bool:
+def in_night_window(now: _dt.datetime | None = None) -> bool:
     """True inside ``settings.night_window`` ("HH-HH", ``settings.night_window_tz``).
 
     Used by jobs that run a bigger batch / shorter interval only off-peak
@@ -893,26 +953,19 @@ def _in_night_window(now: _dt.datetime | None = None) -> bool:
     return _in_hour_window(settings.night_window, now)
 
 
-def _split_prefers_remote(caller_kind: str) -> bool:
-    """In split mode, does this caller's work belong on the remote leg?
+# Backwards-compatible alias
+_in_night_window = in_night_window
 
-    Batch work goes remote; live work stays local. ``caller_kind != "live"``
-    is already the codebase's batch/interactive boundary (it is what
-    ``track_scheduler`` and the GPU-yield cooldown both key off), so reuse
-    it rather than inventing a second, drifting definition.
 
-    Sending batch work remote has a second-order benefit worth naming: it
-    never increments ``_scheduler_in_flight``, so live callers stop being
-    bounced with LiveLLMSkipped while a distill campaign runs.
-
-    During the configured night window (``llm_local_batch_hours``) batch
-    work goes back to the local GPU: nobody is holding the slot then, and
-    an idle GPU is throughput we already paid for. Live work is never
-    affected by the window — it is local in both directions.
-    """
+def split_prefers_remote(caller_kind: str) -> bool:
+    """In split mode, does this caller's work belong on the remote leg?"""
     if caller_kind == "live":
         return False
     return not _in_local_batch_window()
+
+
+# Backwards-compatible alias
+_split_prefers_remote = split_prefers_remote
 
 
 def _get_ollama_client() -> httpx.AsyncClient:
@@ -925,203 +978,249 @@ def _get_ollama_client() -> httpx.AsyncClient:
     return _ollama_client
 
 
-def _normalize_list(parsed: object) -> dict:
-    """Wrap a bare list in the expected extraction result structure."""
-    if isinstance(parsed, list):
-        return {"entities": parsed, "relationships": []}
-    return parsed  # type: ignore[return-value]
+# ──────────────────────────────────────────────
+# Deep LLMGateway interface (injectable transport + GPU arbiter)
+# ──────────────────────────────────────────────
+class LLMTransport(Protocol):
+    """Adapter boundary for executing local and remote structured completions."""
+
+    async def complete_local(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        num_ctx: int = 8192,
+        timeout: float = ...,
+        max_retries: int = ...,
+        keep_alive: str = "24h",
+        think: bool = False,
+        caller_kind: str = "scheduler",
+    ) -> dict: ...
+
+    async def complete_remote(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        temperature: float = 0.7,
+        think: bool = False,
+    ) -> dict: ...
 
 
-# Regex to quote bare JS object keys: {name: "val"} → {"name": "val"}
-# Matches word chars at key positions (after { , [ or start-of-line) followed by :
-_JS_KEY_RE = re.compile(
-    r'([\[{,\n]|^)\s*([a-zA-Z_]\w*)\s*:', re.MULTILINE,
-)
+class GpuArbiter(Protocol):
+    """Adapter boundary for GPU pause switches, render leases, and split-mode routing."""
+
+    def gate_live_pause(self) -> None: ...
+
+    async def wait_for_pause(self) -> None: ...
+
+    def lease_held(self) -> bool: ...
+
+    async def gpu_idle_for_batch(self) -> bool: ...
+
+    def split_prefers_remote(self, caller_kind: str) -> bool: ...
 
 
-def _quote_js_keys(text: str) -> str:
-    """Convert JS-like object notation to valid JSON by quoting bare keys.
+class _RuntimeTransport:
+    """Default production transport backed by ``_ollama_chat_local`` and ``_remote_chat``."""
 
-    Handles LLM output like:
-        entities: [{name: "Docker", entity_type: "technology"}]
-    Converting to:
-        {"entities": [{"name": "Docker", "entity_type": "technology"}]}
-    """
-    s = text.strip()
-    # Wrap in {} if it starts with a bare key (top-level assignments like `entities: [...]`)
-    if s and not s.startswith('{') and not s.startswith('['):
-        s = '{' + s + '}'
-    s = _JS_KEY_RE.sub(r'\1"\2":', s)
-    return s
+    async def complete_local(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        num_ctx: int = 8192,
+        timeout: float = DEFAULT_LLM_TIMEOUT,
+        max_retries: int = DEFAULT_LLM_MAX_RETRIES,
+        keep_alive: str = "24h",
+        think: bool = False,
+        caller_kind: str = "scheduler",
+    ) -> dict:
+        return await _ollama_chat_local(
+            system,
+            user,
+            schema,
+            model=model,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            timeout=timeout,
+            max_retries=max_retries,
+            keep_alive=keep_alive,
+            think=think,
+            caller_kind=caller_kind,
+        )
 
-
-def _try_parse(text: str) -> dict | None:
-    """Try JSON parse, then JS-key-quoting fallback. Returns None on failure."""
-    try:
-        return _normalize_list(json.loads(text))
-    except (json.JSONDecodeError, ValueError):
-        pass
-    try:
-        return _normalize_list(json.loads(_quote_js_keys(text)))
-    except (json.JSONDecodeError, ValueError):
-        pass
-    return None
-
-
-# Regex for decision-style natural language answers.
-# Matches paragraph-style Qwen3.5 outputs like:
-#   "**Yes, these entities refer to the same real-world thing.**"
-#   "No, these entities should NOT be merged."
-#   "Decision: Do Not Merge"
-#   "The answer is UPDATE."
-_NL_DECISION_RE = re.compile(
-    r'(?:\*\*)?\b'
-    r'(yes(?:,?\s+(?:these|they|the))?|'
-    r'no(?:,?\s+(?:these|they|the|do\s*not|should\s*not))?|'
-    r'(?:decision|answer|verdict)\s*[:—-]\s*(?:do\s*not\s*merge|merge|no|yes|'
-    r'add|update|supersede|noop))\b',
-    re.IGNORECASE,
-)
-
-_NL_ACTION_RE = re.compile(
-    r'\*\*\s*(ADD|UPDATE|SUPERSEDE|NOOP|MERGE|DO\s*NOT\s*MERGE)\s*\*\*|'
-    r'\b(ADD|UPDATE|SUPERSEDE|NOOP)\b',
-)
+    async def complete_remote(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        temperature: float = 0.7,
+        think: bool = False,
+    ) -> dict:
+        return await _remote_chat(
+            system, user, schema, temperature=temperature, think=think
+        )
 
 
-def _salvage_nl_decision(content: str, schema: dict) -> dict | None:
-    """Salvage a decision-style response from natural-language LLM output.
+class _RuntimeGpuArbiter:
+    """Default production arbiter delegating to module-level GPU/pause helpers."""
 
-    Qwen3.5-35B-A3B frequently ignores JSON instructions for decision prompts
-    and emits paragraph-style answers instead. This function maps those answers
-    back to the expected JSON structure when the schema has a known shape.
+    def gate_live_pause(self) -> None:
+        _llm_pause_gate_live()
 
-    Recognized shapes (by required fields):
-      - should_merge (bool): entity_merging — yes/no decisions
-      - action (enum):       dedup — ADD/UPDATE/SUPERSEDE/NOOP
-      - is_valid (bool):     extraction_quality
-      - relationship (str):  cooccurrence_linking — relationship type
-    """
-    props = (schema or {}).get("properties", {}) if isinstance(schema, dict) else {}
-    required = set((schema or {}).get("required", []) if isinstance(schema, dict) else [])
+    async def wait_for_pause(self) -> None:
+        await _wait_for_llm_pause()
 
-    lower = content.lower()
+    def lease_held(self) -> bool:
+        return gpu_lease_held()
 
-    # Shape 1: should_merge boolean (entity_merging)
-    if "should_merge" in props or "should_merge" in required:
-        m = _NL_DECISION_RE.search(content)
-        if m:
-            word = m.group(1).lower()
-            if word.startswith("no") or "do not merge" in word or "do_not_merge" in word:
-                return {"should_merge": False, "reason": content[:200]}
-            if word.startswith("yes") or word.endswith("merge"):
-                return {"should_merge": True, "reason": content[:200]}
-        # Fallback: look for bare "yes"/"no" at start of line
-        stripped = content.lstrip("* \n\t").lower()
-        if stripped.startswith("yes"):
-            return {"should_merge": True, "reason": content[:200]}
-        if stripped.startswith("no"):
-            return {"should_merge": False, "reason": content[:200]}
-        # Last-chance: scan anywhere for "should not be merged" / "do not merge" /
-        # "not be merged" (all NO) vs "should be merged" / "same" + affirmative
-        if re.search(r'(?i)(should\s+not|do\s+not|not\s+be|should\s*n\'?t)\s+(?:be\s+)?merge', content):
-            return {"should_merge": False, "reason": content[:200]}
-        if re.search(r'(?i)(should\s+be\s+merged|are\s+the\s+same|refer\s+to\s+the\s+same)', content):
-            return {"should_merge": True, "reason": content[:200]}
+    async def gpu_idle_for_batch(self) -> bool:
+        return await _gpu_idle_for_batch()
 
-    # Shape 2: action enum (dedup write-path)
-    if "action" in props or "action" in required:
-        m = _NL_ACTION_RE.search(content.upper())
-        if m:
-            action = (m.group(1) or m.group(2) or "").replace(" ", "").upper()
-            if action == "DONOTMERGE":
-                action = "NOOP"
-            if action in ("ADD", "UPDATE", "SUPERSEDE", "NOOP"):
-                return {"action": action, "reason": content[:200]}
-
-    # Shape 3: is_valid boolean (extraction_quality)
-    if "is_valid" in props or "is_valid" in required:
-        if "yes" in lower[:50] or "valid" in lower[:50] and "not" not in lower[:50]:
-            return {"is_valid": True, "confidence": 0.7, "reason": content[:200]}
-        if "no" in lower[:50] or "not valid" in lower[:50] or "invalid" in lower[:50]:
-            return {"is_valid": False, "confidence": 0.7, "reason": content[:200]}
-
-    return None
+    def split_prefers_remote(self, caller_kind: str) -> bool:
+        return _split_prefers_remote(caller_kind)
 
 
-def _extract_json(content: str, schema: dict | None = None) -> dict:
-    """Extract JSON from LLM response that may contain markdown, preamble,
-    JS notation, or paragraph-style natural language."""
-    cleaned = content.strip()
+class LLMGateway:
+    """Deep structured-completion gateway hiding routing, pause, lease, and
+    fallback/parallel policies behind injectable transport + arbiter seams."""
 
-    # 1. Direct parse (valid JSON or JS-key-quoted)
-    result = _try_parse(cleaned)
-    if result is not None:
-        return result
+    def __init__(
+        self,
+        *,
+        transport: LLMTransport | None = None,
+        arbiter: GpuArbiter | None = None,
+        remote_enabled_fn: Any = None,
+        remote_mode_fn: Any = None,
+        batch_local_fallback_fn: Any = None,
+    ) -> None:
+        self._transport = transport or _RuntimeTransport()
+        self._arbiter = arbiter or _RuntimeGpuArbiter()
+        self._remote_enabled_fn = remote_enabled_fn or (lambda: _remote_enabled())
+        self._remote_mode_fn = remote_mode_fn or (lambda: settings.llm_remote_mode)
+        self._batch_local_fallback_fn = batch_local_fallback_fn or (
+            lambda: settings.llm_batch_local_fallback
+        )
 
-    # 2. Strip markdown code blocks
-    md_match = re.search(r'```(?:json)?\s*\n(.+?)\n\s*```', cleaned, re.DOTALL)
-    if md_match:
-        result = _try_parse(md_match.group(1).strip())
-        if result is not None:
-            return result
+    async def chat(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        num_ctx: int = 8192,
+        timeout: float = DEFAULT_LLM_TIMEOUT,
+        max_retries: int = DEFAULT_LLM_MAX_RETRIES,
+        keep_alive: str = "24h",
+        think: bool = False,
+        caller_kind: str = "scheduler",
+    ) -> dict:
+        if caller_kind == "live":
+            self._arbiter.gate_live_pause()
+        else:
+            await self._arbiter.wait_for_pause()
 
-    # 3. Find first { to last } (skip preamble text)
-    first_brace = cleaned.find('{')
-    last_brace = cleaned.rfind('}')
-    if first_brace != -1 and last_brace > first_brace:
-        result = _try_parse(cleaned[first_brace:last_brace + 1])
-        if result is not None:
-            return result
-
-    # 4. Find first [ to last ] — bare list
-    first_bracket = cleaned.find('[')
-    last_bracket = cleaned.rfind(']')
-    if first_bracket != -1 and last_bracket > first_bracket:
-        result = _try_parse(cleaned[first_bracket:last_bracket + 1])
-        if result is not None:
-            return result
-
-    # 5. Natural-language salvage for decision-style prompts where the model
-    # emits paragraph answers like "**Yes, these entities are the same.**".
-    # With response_format: json_schema now on the request path this branch
-    # should almost never fire — if it does, something is wrong (schema
-    # constraint dropped, old cached response, etc.) so we log at warning.
-    if schema is not None:
-        nl_result = _salvage_nl_decision(cleaned, schema)
-        if nl_result is not None:
-            logger.warning(
-                "NL salvage fired — grammar constraint bypassed somehow. Keys=%s, "
-                "first 120 chars of response: %.120s",
-                list(nl_result.keys()), cleaned,
+        if not self._remote_enabled_fn():
+            return await self._transport.complete_local(
+                system,
+                user,
+                schema,
+                model=model,
+                temperature=temperature,
+                num_ctx=num_ctx,
+                timeout=timeout,
+                max_retries=max_retries,
+                keep_alive=keep_alive,
+                think=think,
+                caller_kind=caller_kind,
             )
-            return nl_result
 
-    # Nothing worked
-    logger.warning("Failed to parse LLM response as JSON: %.300s", cleaned)
-    return {"entities": [], "relationships": []}
+        local_call = self._transport.complete_local(
+            system,
+            user,
+            schema,
+            model=model,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            timeout=timeout,
+            max_retries=max_retries,
+            keep_alive=keep_alive,
+            think=think,
+            caller_kind=caller_kind,
+        )
+
+        def remote_call():
+            return self._transport.complete_remote(
+                system, user, schema, temperature=temperature, think=think
+            )
+
+        if caller_kind != "live" and self._arbiter.lease_held():
+            local_call.close()
+            return await remote_call()
+
+        mode = self._remote_mode_fn()
+        if mode == "parallel":
+            return await _race_local_remote(local_call, remote_call)
+
+        if mode == "split" and self._arbiter.split_prefers_remote(caller_kind):
+            try:
+                result = await remote_call()
+            except asyncio.CancelledError:
+                local_call.close()
+                raise
+            except Exception as exc:
+                batch_fb = self._batch_local_fallback_fn()
+                if not batch_fb and await self._arbiter.gpu_idle_for_batch():
+                    logger.warning(
+                        "remote LLM unavailable (%s: %.120s) — GPU idle, falling back to local",
+                        type(exc).__name__,
+                        str(exc),
+                    )
+                    return await local_call
+                if not batch_fb:
+                    local_call.close()
+                    logger.warning(
+                        "remote LLM unavailable (%s: %.120s) — local batch fallback disabled, failing this call",
+                        type(exc).__name__,
+                        str(exc),
+                    )
+                    raise
+                logger.warning(
+                    "remote LLM unavailable (%s: %.120s) — falling back to local",
+                    type(exc).__name__,
+                    str(exc),
+                )
+                return await local_call
+            local_call.close()
+            return result
+
+        try:
+            return await local_call
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "local LLM unavailable (%s: %.120s) — retrying on remote %s/%s",
+                type(exc).__name__,
+                str(exc),
+                settings.llm_remote_url,
+                settings.llm_remote_model,
+            )
+            return await remote_call()
 
 
-def _wrap_schema_strict(schema: dict) -> dict:
-    """Return a copy of the schema with additionalProperties:false injected.
-
-    llama-server's response_format json_schema "strict" mode requires
-    additionalProperties:false on every object. We inject it recursively so
-    callers don't have to remember.
-    """
-    if not isinstance(schema, dict):
-        return schema
-    out = dict(schema)
-    if out.get("type") == "object":
-        out.setdefault("additionalProperties", False)
-        props = out.get("properties")
-        if isinstance(props, dict):
-            out["properties"] = {k: _wrap_schema_strict(v) for k, v in props.items()}
-    elif out.get("type") == "array":
-        items = out.get("items")
-        if isinstance(items, dict):
-            out["items"] = _wrap_schema_strict(items)
-    return out
+default_gateway = LLMGateway()
 
 
 async def _remote_chat(
@@ -1221,104 +1320,20 @@ async def ollama_chat(
     think: bool = False,
     caller_kind: str = "scheduler",
 ) -> dict:
-    """Schema-constrained chat, optionally backed by a remote LLM.
-
-    Dispatches on ``settings.llm_remote_mode``:
-
-    - ``off`` (default): calls ``_ollama_chat_local`` and nothing else, so
-      behaviour is identical to before this wrapper existed.
-    - ``fallback``: local first; the remote is tried only once local has
-      genuinely failed. That explicitly includes ``LiveLLMSkipped`` — a
-      live caller bounced because the GPU was busy is the single clearest
-      case for the remote, and today that work is simply dropped.
-    - ``parallel``: both are raced and the first usable answer wins. Halves
-      tail latency at the cost of doubling request volume; the loser is
-      cancelled as soon as a winner lands.
-
-    ``CancelledError`` is never swallowed — a cancelled call must stay
-    cancelled rather than silently re-issue against the remote.
-    """
-    # Pause switch first: it covers the local AND the remote leg (the remote
-    # URL can be the same local llama-server).
-    if caller_kind == "live":
-        _llm_pause_gate_live()
-    else:
-        await _wait_for_llm_pause()
-    if not _remote_enabled():
-        return await _ollama_chat_local(
-            system, user, schema,
-            model=model, temperature=temperature, num_ctx=num_ctx,
-            timeout=timeout, max_retries=max_retries,
-            keep_alive=keep_alive, think=think, caller_kind=caller_kind,
-        )
-
-    local_call = _ollama_chat_local(
-        system, user, schema,
-        model=model, temperature=temperature, num_ctx=num_ctx,
-        timeout=timeout, max_retries=max_retries,
-        keep_alive=keep_alive, think=think, caller_kind=caller_kind,
+    """Schema-constrained chat routed through ``default_gateway``."""
+    return await default_gateway.chat(
+        system,
+        user,
+        schema,
+        model=model,
+        temperature=temperature,
+        num_ctx=num_ctx,
+        timeout=timeout,
+        max_retries=max_retries,
+        keep_alive=keep_alive,
+        think=think,
+        caller_kind=caller_kind,
     )
-
-    def remote_call():
-        return _remote_chat(
-            system, user, schema, temperature=temperature, think=think,
-        )
-
-    if caller_kind != "live" and gpu_lease_held():
-        # Render owns the GPU: remote only, no local fallback — a failed
-        # remote call fails this item rather than loading the 27b.
-        local_call.close()
-        return await remote_call()
-
-    if settings.llm_remote_mode == "parallel":
-        return await _race_local_remote(local_call, remote_call)
-
-    if settings.llm_remote_mode == "split" and _split_prefers_remote(caller_kind):
-        # Batch work: remote first so the GPU stays free for interactive.
-        # local_call is a live coroutine we may not end up awaiting, so
-        # close it explicitly on the happy path rather than leaking a
-        # "coroutine was never awaited" warning.
-        try:
-            result = await remote_call()
-        except asyncio.CancelledError:
-            local_call.close()
-            raise
-        except Exception as exc:
-            if not settings.llm_batch_local_fallback and await _gpu_idle_for_batch():
-                logger.warning(
-                    "remote LLM unavailable (%s: %.120s) — GPU idle, "
-                    "falling back to local",
-                    type(exc).__name__, str(exc),
-                )
-                return await local_call
-            if not settings.llm_batch_local_fallback:
-                local_call.close()
-                logger.warning(
-                    "remote LLM unavailable (%s: %.120s) — local batch "
-                    "fallback disabled, failing this call",
-                    type(exc).__name__, str(exc),
-                )
-                raise
-            logger.warning(
-                "remote LLM unavailable (%s: %.120s) — falling back to local",
-                type(exc).__name__, str(exc),
-            )
-            return await local_call
-        local_call.close()
-        return result
-
-    # fallback mode, and split mode's live callers
-    try:
-        return await local_call
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # includes LiveLLMSkipped — see docstring
-        logger.warning(
-            "local LLM unavailable (%s: %.120s) — retrying on remote %s/%s",
-            type(exc).__name__, str(exc),
-            settings.llm_remote_url, settings.llm_remote_model,
-        )
-        return await remote_call()
 
 
 async def _race_local_remote(local_coro, remote_factory) -> dict:
