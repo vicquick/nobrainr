@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 import type { Memory, Entity, Fact } from '@/types'
 import { useStatsStore } from '@/stores/stats'
 

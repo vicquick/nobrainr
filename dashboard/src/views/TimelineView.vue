@@ -179,7 +179,8 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useTimeline } from '@/composables/useTimeline'
 import { useStatsStore } from '@/stores/stats'
-import { useSSE } from '@/composables/useSSE'
+import { api } from '@/api/transport'
+import { useLiveRefresh } from '@/composables/useSSE'
 import type { Memory } from '@/types'
 import Dotty from '@/components/Dotty.vue'
 
@@ -203,7 +204,7 @@ async function retryQueue(entry: TimelineEntry) {
   retryingIds.value.add(entry.key)
   retryingIds.value = new Set(retryingIds.value)
   try {
-    await fetch(`/api/queue/${queueId}/retry`, { method: 'POST' })
+    await api.post(`/api/queue/${queueId}/retry`)
     setTimeout(() => fetchTimeline({ silent: true }), 1500)
   } finally {
     retryingIds.value.delete(entry.key)
@@ -348,11 +349,11 @@ const groupedMemories = computed(() => {
   return Object.entries(groups).map(([date, items]) => ({ date, items }))
 })
 
-useSSE((evt) => {
-  if (['memory_created', 'memory_updated', 'memory_deleted'].includes(evt.type)) {
-    fetchTimeline({ silent: true })
-  }
-})
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted'],
+  () => fetchTimeline({ silent: true }),
+  { debounceMs: 800 }
+)
 
 watch([categoryFilter, machineFilter], () => { fetchTimeline() })
 
@@ -374,10 +375,10 @@ let queueTimer: ReturnType<typeof setInterval> | null = null
 async function fetchQueue() {
   if (document.visibilityState !== 'visible') return
   try {
-    const r = await fetch('/api/health/detailed')
-    if (!r.ok) return
-    const d = await r.json()
-    if (d?.write_queue) queueInfo.value = d.write_queue as QueueInfo
+    const d = await api.getJson<{ write_queue?: QueueInfo }>('/api/health/detailed', {
+      reportOutage: false,
+    })
+    if (d?.write_queue) queueInfo.value = d.write_queue
   } catch { /* transient — next tick will retry */ }
 }
 

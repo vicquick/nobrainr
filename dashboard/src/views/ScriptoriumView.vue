@@ -104,7 +104,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 
 /**
  * Presence is a LIVENESS view, not a history. The window is deliberately

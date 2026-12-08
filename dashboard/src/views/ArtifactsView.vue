@@ -366,6 +366,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { api } from '@/api/transport'
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { parseDesignCanvas, type DesignCanvas, type DesignCanvasBoard } from '@/utils/designCanvas'
@@ -697,12 +698,9 @@ function flashLiveNotice(msg: string) {
 
 async function loadCanvasJson(slug: string, version: number | null): Promise<DesignCanvas | null> {
   try {
-    const params = new URLSearchParams()
-    if (version != null) params.set('version', String(version))
-    params.set('file', 'canvas.json')
-    const r = await fetch(`/api/artifacts/${encodeURIComponent(slug)}?${params.toString()}`)
-    if (!r.ok) return null
-    const data: ArtifactDetail = await r.json()
+    const data = await api.getJson<ArtifactDetail>(`/api/artifacts/${encodeURIComponent(slug)}`, {
+      params: { version: version ?? undefined, file: 'canvas.json' },
+    })
     if (typeof data.content !== 'string') return null
     return parseDesignCanvas(data.content)
   } catch {
@@ -716,13 +714,13 @@ async function loadList(silent = false) {
     listError.value = null
   }
   try {
-    const params = new URLSearchParams()
-    if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim())
-    if (sourceFilter.value) params.set('source', sourceFilter.value)
-    params.set('limit', '100')
-    const r = await fetch(`/api/artifacts?${params.toString()}`)
-    if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    const data = await r.json()
+    const data = await api.getJson<{ artifacts?: ArtifactSummary[] }>('/api/artifacts', {
+      params: {
+        q: searchQuery.value.trim() || undefined,
+        source: sourceFilter.value || undefined,
+        limit: 100,
+      },
+    })
     artifacts.value = data.artifacts ?? []
     // Desktop split-pane auto-opens the first item; mobile stays on the list until tapped.
     if (!silent && !isMobile.value && !selectedSlug.value && artifacts.value.length > 0) {
@@ -741,9 +739,9 @@ async function loadList(silent = false) {
 
 async function loadVersions(slug: string) {
   try {
-    const r = await fetch(`/api/artifacts/${encodeURIComponent(slug)}/versions`)
-    if (!r.ok) return
-    const data = await r.json()
+    const data = await api.getJson<{ versions?: ArtifactVersion[] }>(
+      `/api/artifacts/${encodeURIComponent(slug)}/versions`
+    )
     versions.value = data.versions ?? []
   } catch {
     versions.value = []
@@ -756,15 +754,12 @@ async function loadSelectedDetail(autoPickView = false) {
   loadingDetail.value = true
   detailError.value = null
   try {
-    const params = new URLSearchParams()
-    if (selectedVersion.value != null) params.set('version', String(selectedVersion.value))
-    if (selectedFile.value) params.set('file', selectedFile.value)
-    const qs = params.toString()
-    const r = await fetch(
-      `/api/artifacts/${encodeURIComponent(slug)}${qs ? '?' + qs : ''}`
-    )
-    if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    let data: ArtifactDetail = await r.json()
+    let data = await api.getJson<ArtifactDetail>(`/api/artifacts/${encodeURIComponent(slug)}`, {
+      params: {
+        version: selectedVersion.value ?? undefined,
+        file: selectedFile.value ?? undefined,
+      },
+    })
     if (selectedSlug.value !== slug) return
     if (selectedVersion.value == null) {
       selectedVersion.value = data.version
@@ -817,13 +812,16 @@ async function loadSelectedDetail(autoPickView = false) {
       picked = picked ?? boards[0] ?? data.available_files.find((f) => f !== 'canvas.json') ?? data.available_files[0]
       selectedFile.value = picked
       if (viewMode.value === 'source') {
-        const sp = new URLSearchParams()
-        if (selectedVersion.value != null) sp.set('version', String(selectedVersion.value))
-        sp.set('file', picked)
-        const r2 = await fetch(
-          `/api/artifacts/${encodeURIComponent(slug)}?${sp.toString()}`
-        )
-        if (r2.ok) data = await r2.json()
+        try {
+          data = await api.getJson<ArtifactDetail>(`/api/artifacts/${encodeURIComponent(slug)}`, {
+            params: {
+              version: selectedVersion.value ?? undefined,
+              file: picked,
+            },
+          })
+        } catch {
+          // keep metadata payload if file fetch fails
+        }
       }
     }
     detail.value = data

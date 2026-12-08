@@ -165,7 +165,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 
 interface LibDoc { ref: string; source_type: string; chunks: number; chars: number; first_summary: string | null; original_url: string | null }

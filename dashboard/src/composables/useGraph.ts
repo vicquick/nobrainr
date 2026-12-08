@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 import type { GraphData, NodeDetail } from '@/types'
 
 export interface CommunityNode {

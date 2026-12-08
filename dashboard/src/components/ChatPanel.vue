@@ -209,6 +209,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useChatStore } from '@/stores/chat'
+import { api } from '@/api/transport'
 import type { ChatSources } from '@/types'
 
 // Canonical manuscript pigments — keep in sync with GraphView TYPE_COLORS
@@ -332,8 +333,7 @@ async function transcribe(blob: Blob, filename = 'recording.webm') {
     const formData = new FormData()
     formData.append('file', blob, filename)
 
-    const baseUrl = import.meta.env.VITE_API_BASE || ''
-    const res = await fetch(`${baseUrl}/api/transcribe`, {
+    const res = await api.raw('/api/transcribe', {
       method: 'POST',
       body: formData,
     })

@@ -65,6 +65,7 @@ import { useRoute } from 'vue-router'
 import Dotty from '@/components/Dotty.vue'
 import { staggerStyle } from '@/composables/useStaggerIndex'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
+import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 
 const route = useRoute()
@@ -108,8 +109,9 @@ function formatDate(s?: string) {
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    const r = await fetch(`/api/conversations/${route.params.id}`)
-    if (r.ok) conv.value = await r.json()
+    conv.value = await api.getJson(`/api/conversations/${route.params.id}`)
+  } catch {
+    // keep current view state on transient errors
   } finally {
     if (!silent) loading.value = false
   }

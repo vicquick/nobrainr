@@ -440,6 +440,7 @@ import { useRouter } from 'vue-router'
 import type { Memory, Entity, Fact } from '@/types'
 import EntityBadge from './EntityBadge.vue'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
+import { api } from '@/api/transport'
 import { linkifyEntities } from '@/composables/useEntityLinks'
 
 interface ConvMessage {
@@ -685,9 +686,7 @@ async function loadOrigin() {
   originLoading.value = true
   originError.value = ''
   try {
-    const res = await fetch(`/api/memories/${props.memory.id}/origin`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    origin.value = await res.json()
+    origin.value = await api.getJson(`/api/memories/${props.memory.id}/origin`)
     // After load, if it's a conversation, scroll to first window-highlighted message
     if (origin.value?.origin_kind === 'conversation') {
       await nextTick()
@@ -711,9 +710,7 @@ async function loadHistory() {
   historyLoading.value = true
   historyError.value = ''
   try {
-    const res = await fetch(`/api/memories/${props.memory.id}/history`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    history.value = await res.json()
+    history.value = await api.getJson(`/api/memories/${props.memory.id}/history`)
   } catch (e: unknown) {
     historyError.value = e instanceof Error ? e.message : 'Failed to load history'
   } finally {
@@ -734,12 +731,9 @@ async function confirmRestore() {
   if (restoreTargetVersion.value == null) return
   restoring.value = true
   try {
-    const res = await fetch(`/api/memories/${props.memory.id}/restore`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: restoreTargetVersion.value }),
+    await api.postJson(`/api/memories/${props.memory.id}/restore`, {
+      version: restoreTargetVersion.value,
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
     showRestoreDialog.value = false
     expandedVersion.value = null
     // Force history re-fetch on next tab visit
