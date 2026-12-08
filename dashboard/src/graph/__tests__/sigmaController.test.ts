@@ -17,8 +17,8 @@ function sampleEntityData(): GraphData {
     { data: { id: 'c', label: 'Gamma', type: 'person', mention_count: 1, community: 2, x: 2, y: 2 } },
   ]
   const edges: GraphData['edges'] = [
-    { data: { id: 'e1', source: 'hub', target: 'b', label: 'uses' } },
-    { data: { id: 'e2', source: 'hub', target: 'c', label: 'mentions' } },
+    { data: { id: 'e1', source: 'hub', target: 'b', label: 'uses', confidence: 0.9 } },
+    { data: { id: 'e2', source: 'hub', target: 'c', label: 'mentions', confidence: 0.9 } },
   ]
   return { nodes, edges }
 }
@@ -50,6 +50,7 @@ describe('sigmaController', () => {
             color: '#c8a96e',
             summary: 'Core systems',
             top_entities: [],
+            key_topics: [],
             x: 0,
             y: 0,
           },
@@ -94,8 +95,8 @@ describe('sigmaController', () => {
   it('community reducers dim non-matching nodes and hide unrelated edges on search', () => {
     const graph = buildCommunityGraph({
       nodes: [
-        { data: { id: '1', label: 'One', type: 'community', community_id: 1, member_count: 5, size: 9, color: '#fff', summary: '', top_entities: [], x: 0, y: 0 } },
-        { data: { id: '2', label: 'Two', type: 'community', community_id: 2, member_count: 5, size: 9, color: '#fff', summary: '', top_entities: [], x: 1, y: 1 } },
+        { data: { id: '1', label: 'One', type: 'community', community_id: 1, member_count: 5, size: 9, color: '#fff', summary: '', top_entities: [], key_topics: [], x: 0, y: 0 } },
+        { data: { id: '2', label: 'Two', type: 'community', community_id: 2, member_count: 5, size: 9, color: '#fff', summary: '', top_entities: [], key_topics: [], x: 1, y: 1 } },
       ],
       edges: [{ data: { id: 'e', source: '1', target: '2', weight: 2 } }],
     })

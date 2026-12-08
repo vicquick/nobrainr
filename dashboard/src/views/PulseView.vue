@@ -161,8 +161,8 @@
                   role="button"
                   :aria-label="`Open threads from ${src.source_type}`"
                   @click="navigate"
-                  @keydown.enter.prevent="navigate"
-                  @keydown.space.prevent="navigate"
+                  @keydown.enter.prevent="() => navigate()"
+                  @keydown.space.prevent="() => navigate()"
                 >
                   <span class="bar-label">{{ src.source_type }}</span>
                   <span class="bar-track">
@@ -193,8 +193,8 @@
                   role="button"
                   :aria-label="`Open memories in category ${cat.category}`"
                   @click="navigate"
-                  @keydown.enter.prevent="navigate"
-                  @keydown.space.prevent="navigate"
+                  @keydown.enter.prevent="() => navigate()"
+                  @keydown.space.prevent="() => navigate()"
                 >
                   <span class="bar-label">{{ cat.category }}</span>
                   <span class="bar-track">
@@ -225,8 +225,8 @@
                   role="button"
                   :aria-label="`Open memories from instrument ${m.source_machine}`"
                   @click="navigate"
-                  @keydown.enter.prevent="navigate"
-                  @keydown.space.prevent="navigate"
+                  @keydown.enter.prevent="() => navigate()"
+                  @keydown.space.prevent="() => navigate()"
                 >
                   <span class="bar-label">{{ m.source_machine }}</span>
                   <span class="bar-track">
@@ -272,7 +272,7 @@
             <div class="pending-row">
               <span
                 v-for="c in health.write_queue.pending_by_category"
-                :key="c.category"
+                :key="c.category ?? '__unmarked__'"
                 class="pending-tag"
                 :class="`cat-${categoryColor(c.category)}`"
               >

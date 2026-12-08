@@ -10,7 +10,6 @@
  * waterfalls (exhausting after revisits). 14 items × 60ms = 840ms
  * total reveal — anything beyond that lands instantly.
  */
-const STEP_MS = 60
 const CAP = 14
 
 export function staggerStyle(i: number): Record<string, string> {
