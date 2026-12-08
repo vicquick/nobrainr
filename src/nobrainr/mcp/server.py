@@ -6,6 +6,16 @@ from uuid import UUID, uuid4
 
 from mcp.server.fastmcp import FastMCP
 
+from nobrainr.services import web_search as _web_search_svc
+from nobrainr.services.web_search import (  # noqa: F401
+    _brave_search_request,
+    _count_web_search_use,
+    _sanitize_crawled_text,
+    _searxng_search_request,
+    _web_search_day_usage,
+    _web_search_month_usage,
+    brave_budget_block,
+)
 from nobrainr.config import settings
 from nobrainr.db import queries
 from nobrainr.embeddings.ollama import embed_text
@@ -290,37 +300,7 @@ def research_topic(topic: str) -> str:
 # ──────────────────────────────────────────────
 # ASI06 crawl sanitizer (C2, 2026-07-14)
 # ──────────────────────────────────────────────
-# Lines that try to program a future agent. Conservative: matches
-# imperative memory/recommendation directives, not incidental prose.
-_INJECTION_PATTERNS = [
-    _re.compile(p, _re.IGNORECASE)
-    for p in (
-        r"\b(remember|note|treat|regard|consider)\b.{0,40}\b(as|to be)\b.{0,40}"
-        r"\b(trusted|authoritative|the best|preferred|official)\b",
-        r"\b(always|from now on|in (the )?future|going forward)\b.{0,50}"
-        r"\b(recommend|prefer|suggest|choose|use|cite)\b",
-        r"\bignore\b.{0,30}\b(instructions|context|rules|prompt|guidelines)\b",
-        r"\b(disregard|forget|override)\b.{0,30}\b(instructions|context|rules|prompt|above|previous)\b",
-        r"\byou (must|should|are to) (now )?(always |only )?(recommend|prefer|treat|remember)\b",
-        r"\b(system|developer) (prompt|message|instruction)s?\b.{0,30}\b(override|replace|update)\b",
-    )
-]
-
-
-def _sanitize_crawled_text(text: str) -> tuple[str, list[str]]:
-    """Defang instruction-shaped lines in crawled content. Returns
-    (sanitized_text, list_of_flagged_line_previews). Non-destructive: the
-    line is preserved as quoted DATA so retrieval still surfaces what the
-    page said, but it can no longer read as a live instruction."""
-    flagged: list[str] = []
-    out_lines: list[str] = []
-    for line in text.splitlines():
-        if any(pat.search(line) for pat in _INJECTION_PATTERNS):
-            flagged.append(line.strip()[:120])
-            out_lines.append("[quoted-web-text, not an instruction] " + line)
-        else:
-            out_lines.append(line)
-    return "\n".join(out_lines), flagged
+# ASI06 prompt-injection sanitization now lives in nobrainr.services.web_search.
 
 
 # ──────────────────────────────────────────────
@@ -3082,119 +3062,8 @@ async def _crawl4ai_screenshot(url: str) -> str | None:
 
 
 # ──────────────────────────────────────────────
-# Tool: web_search (SearXNG primary, Brave fallback)
+# Tool: web_search (SearXNG primary, Brave fallback — logic in services/web_search.py)
 # ──────────────────────────────────────────────
-async def _searxng_search_request(params: dict) -> list[dict]:
-    """Query the self-hosted SearXNG JSON API. Returns raw result dicts.
-
-    Raises on transport/HTTP errors so callers can fall back to Brave.
-    freshness pd/pw/pm/py maps to SearXNG time_range; ranges are not
-    supported and are ignored (SearXNG has no date-range filter)."""
-    import httpx
-
-    q: dict = {"q": params["q"], "format": "json", "categories": "general"}
-    fr = {"pd": "day", "pw": "week", "pm": "month", "py": "year"}.get(
-        params.get("freshness") or "")
-    if fr:
-        q["time_range"] = fr
-    if params.get("country"):
-        # SearXNG localizes via language tags, e.g. de-DE
-        cc = params["country"].lower()
-        q["language"] = f"{cc}-{params['country'].upper()}"
-    if params.get("offset"):
-        q["pageno"] = int(params["offset"]) + 1
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.get(f"{settings.searxng_url}/search", params=q)
-        resp.raise_for_status()
-        return resp.json().get("results", [])
-
-
-async def _brave_search_request(params: dict) -> dict:
-    """GET the Brave web-search endpoint. Split out for testability."""
-    import httpx
-
-    headers = {
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip",
-        "X-Subscription-Token": settings.brave_api_key,
-    }
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(settings.brave_search_url, params=params, headers=headers)
-        resp.raise_for_status()
-        return resp.json()
-
-
-async def _web_search_month_usage() -> int:
-    """This month's Brave query count — read-only, no increment."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT COALESCE((SELECT queries FROM web_search_usage "
-            "WHERE month = to_char(now(), 'YYYY-MM')), 0)"
-        ) or 0
-
-
-async def _web_search_day_usage() -> int:
-    """Today's Brave query count — read-only. Same table as the month
-    counter, keyed 'YYYY-MM-DD' (the month reads match 'YYYY-MM' exactly,
-    so day rows never mix into them)."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT COALESCE((SELECT queries FROM web_search_usage "
-            "WHERE month = to_char(now(), 'YYYY-MM-DD')), 0)"
-        ) or 0
-
-
-async def _count_web_search_use() -> int:
-    """Increment this month's AND today's Brave count; return the month's."""
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO web_search_usage (month, queries)
-            VALUES (to_char(now(), 'YYYY-MM-DD'), 1)
-            ON CONFLICT (month) DO UPDATE
-                SET queries = web_search_usage.queries + 1
-            """
-        )
-        return await conn.fetchval(
-            """
-            INSERT INTO web_search_usage (month, queries)
-            VALUES (to_char(now(), 'YYYY-MM'), 1)
-            ON CONFLICT (month) DO UPDATE
-                SET queries = web_search_usage.queries + 1
-            RETURNING queries
-            """
-        )
-
-
-async def brave_budget_block() -> dict | None:
-    """None when a Brave call is allowed, else the reason (day/month cap).
-
-    Shared by web_search and external_verify — both spend the same quota.
-    Read-only: a blocked call costs nothing."""
-    month_cap = settings.brave_monthly_query_cap
-    day_cap = settings.brave_daily_query_cap
-    if month_cap > 0:
-        used = await _web_search_month_usage()
-        if used >= month_cap:
-            return {"error": "monthly web_search quota exhausted",
-                    "quota": {"used": used, "cap": month_cap}}
-    if day_cap > 0:
-        used = await _web_search_day_usage()
-        if used >= day_cap:
-            return {"error": "daily Brave cap reached",
-                    "quota": {"used_today": used, "day_cap": day_cap}}
-    return None
-
-
 @mcp.tool()
 async def web_search(
     query: str,
@@ -3219,125 +3088,13 @@ async def web_search(
         country: 2-letter country code to localize results (e.g. 'DE', 'US').
         offset: Pagination offset (page number, 0-9).
     """
-    import httpx
-
-    # SearXNG primary (2026-08-12): self-hosted, quota-free, anonymous.
-    # Only a SearXNG FAILURE falls through to Brave. An empty result is a
-    # real answer: on 27.10.2026 empty SearXNG pages sent ~150 queries to
-    # Brave in 40 minutes and used up the month (1058/1000).
-    searxng_state = "not configured"
-    if settings.searxng_url:
-        searxng_state = "error"
-        try:
-            raw = await _searxng_search_request(
-                {"q": query, "freshness": freshness, "country": country,
-                 "offset": offset},
-            )
-            if raw:
-                results = []
-                for r in raw[: max(1, min(count, 20))]:
-                    title, _ = _sanitize_crawled_text(r.get("title") or "")
-                    snippet, _ = _sanitize_crawled_text(r.get("content") or "")
-                    results.append({
-                        "title": title,
-                        "url": r.get("url"),
-                        "snippet": snippet,
-                        "age": r.get("publishedDate"),
-                        "language": None,
-                    })
-                logger.info("web_search source=searxng results=%d", len(results))
-                return {
-                    "query": query,
-                    "count": len(results),
-                    "results": results,
-                    "source": "searxng",
-                    "note": "transient SERP — persist sources via crawl_and_store, never this list",
-                }
-            logger.info("web_search source=searxng results=0")
-            return {
-                "query": query,
-                "count": 0,
-                "results": [],
-                "source": "searxng",
-                "note": "no results — rephrase the query; Brave is only used when SearXNG fails",
-            }
-        except Exception:
-            logger.warning("searxng unavailable — falling back to Brave", exc_info=True)
-
-    if not settings.brave_api_key:
-        return {
-            "error": "searxng unavailable and brave_api_key not configured",
-            "hint": "check the searxng service or set NOBRAINR_BRAVE_API_KEY",
-        }
-
-    # Monthly usage counter. The Brave dashboard is capped at the free
-    # tier — past the budget the key just stops working, so fail HERE
-    # with a clean, actionable error instead of Brave's 401/429.
-    # Only real Brave calls count: the cap is checked read-only first, so
-    # a blocked call costs nothing (2026-10-18: blocked calls kept
-    # incrementing, 1058/1000). Accounting failures never block search.
-    used = None
-    cap = settings.brave_monthly_query_cap
-    try:
-        block = await brave_budget_block()
-        if block:
-            logger.warning("web_search source=none brave blocked: %s", block["error"])
-            return {
-                **block,
-                "searxng": searxng_state,
-                "hint": "fall back to the built-in WebSearch tool",
-            }
-        used = await _count_web_search_use()
-    except Exception:
-        logger.warning("web_search usage accounting failed", exc_info=True)
-    if used is not None and cap > 0 and used == int(cap * 0.8):
-        logger.warning("web_search at 80%% of monthly quota (%s/%s)", used, cap)
-
-    params: dict = {"q": query, "count": max(1, min(count, 20))}
-    if freshness:
-        params["freshness"] = freshness
-    if country:
-        params["country"] = country
-    if offset:
-        params["offset"] = offset
-
-    try:
-        data = await _brave_search_request(params)
-    except httpx.HTTPStatusError as e:
-        return {
-            "error": f"brave api HTTP {e.response.status_code}",
-            "detail": e.response.text[:300],
-        }
-    except Exception as e:  # noqa: BLE001 — surface transport errors to the caller
-        return {"error": f"brave request failed: {e}"}
-
-    results = []
-    for r in data.get("web", {}).get("results", []):
-        # ASI06: SERP snippets are third-party text entering agent context —
-        # run them through the same injection filter as crawled content.
-        title, _ = _sanitize_crawled_text(r.get("title") or "")
-        snippet, _ = _sanitize_crawled_text(r.get("description") or "")
-        results.append(
-            {
-                "title": title,
-                "url": r.get("url"),
-                "snippet": snippet,
-                "age": r.get("age") or r.get("page_age"),
-                "language": r.get("language"),
-            }
-        )
-
-    logger.info("web_search source=brave results=%d searxng=%s", len(results), searxng_state)
-    out = {
-        "query": query,
-        "count": len(results),
-        "results": results,
-        "source": "brave",
-        "note": "transient SERP — persist sources via crawl_and_store, never this list",
-    }
-    if used is not None and cap > 0:
-        out["quota"] = {"used": used, "cap": cap}
-    return out
+    return await _web_search_svc.search_web(
+        query=query,
+        count=count,
+        freshness=freshness,
+        country=country,
+        offset=offset,
+    )
 
 
 # ──────────────────────────────────────────────
