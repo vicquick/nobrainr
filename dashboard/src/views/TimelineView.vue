@@ -183,6 +183,7 @@ import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import type { Memory } from '@/types'
 import Dotty from '@/components/Dotty.vue'
+import { toRoman } from '@/utils/format'
 
 const statsStore = useStatsStore()
 const {
@@ -263,16 +264,6 @@ function formatTime(iso: string): string {
 function formatDayTitle(date: string): string {
   // Input is e.g. "Friday, May 5, 2026" — return as-is, the styles handle the small-caps
   return date
-}
-
-function toRoman(n: number): string {
-  const r: [number, string][] = [
-    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'],
-    [5, 'V'], [4, 'IV'], [1, 'I'],
-  ]
-  let out = ''
-  for (const [v, s] of r) { while (n >= v) { out += s; n -= v } }
-  return out
 }
 
 const categoryOptions = computed(() => {

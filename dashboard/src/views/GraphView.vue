@@ -182,17 +182,27 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import Sigma from 'sigma'
-import Graph from 'graphology'
+import type Graph from 'graphology'
 import { EdgeLineProgram } from 'sigma/rendering'
-import { createNodeBorderProgram } from '@sigma/node-border'
-import FA2Layout from 'graphology-layout-forceatlas2/worker'
-import { inferSettings } from 'graphology-layout-forceatlas2'
 import api from '@/api/transport'
 import { useGraph } from '@/composables/useGraph'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { useChatStore } from '@/stores/chat'
 import GraphSidePanel from '@/components/GraphSidePanel.vue'
 import Dotty from '@/components/Dotty.vue'
+import {
+  BorderedNodeProgram,
+  OrganicSettleController,
+  SETTLE_MAX_NODES,
+  buildCommunityGraph,
+  buildEntityGraph,
+  createCommunityEdgeReducer,
+  createCommunityNodeReducer,
+  createEntityEdgeReducer,
+  createEntityNodeReducer,
+  drawHoverWithBg,
+  drawLabelWithBg,
+} from '@/graph/sigmaController'
 
 // Illuminated-manuscript pigments — terracotta, gilt, ultramarine wash,
 // amethyst, verdigris, madder. Muted jewel tones in one luminance band so
@@ -344,177 +354,11 @@ let graph: Graph | null = null
 let renderer: Sigma | null = null
 let resizeObserver: ResizeObserver | null = null
 
-// ── Organic settle — the Obsidian wiggle ──────────────────────────
-// A short ForceAtlas2 run in a web worker right after a small graph
-// mounts: nodes drift into place and breathe instead of appearing
-// frozen. Sigma re-renders automatically as the worker streams new
-// positions. Gated to small graphs (drill-downs, community view) —
-// the full entity graph keeps its precomputed layout.
-let fa2: InstanceType<typeof FA2Layout> | null = null
-let fa2Timer: ReturnType<typeof setTimeout> | null = null
-const SETTLE_MAX_NODES = 800
-const SETTLE_DURATION_MS = 3200
-
-function stopOrganicSettle() {
-  if (fa2Timer) { clearTimeout(fa2Timer); fa2Timer = null }
-  if (fa2) {
-    try { fa2.kill() } catch { /* worker already gone */ }
-    fa2 = null
-  }
-}
-
-function startOrganicSettle() {
-  stopOrganicSettle()
-  if (!graph || graph.order === 0 || graph.order > SETTLE_MAX_NODES) return
-  const settings = inferSettings(graph)
-  fa2 = new FA2Layout(graph, {
-    settings: {
-      ...settings,
-      slowDown: (settings.slowDown ?? 1) * 4, // gentle drift, not a jolt
-      gravity: 0.5,
-    },
-  })
-  fa2.start()
-  // Obsidian-feel (2026-08-14): after the settle burst, the layout no
-  // longer STOPS — it drops to a heavy slowDown and keeps breathing.
-  // The worker runs off-thread; pause when the tab hides to spare CPU.
-  fa2Timer = setTimeout(simmer, SETTLE_DURATION_MS)
-}
-
-const SIMMER_SLOWDOWN_MULT = 25
-
-function simmer() {
-  if (!graph || !fa2) return
-  try { fa2.kill() } catch { /* gone */ }
-  const settings = inferSettings(graph)
-  fa2 = new FA2Layout(graph, {
-    settings: {
-      ...settings,
-      slowDown: (settings.slowDown ?? 1) * SIMMER_SLOWDOWN_MULT,
-      gravity: 0.4,
-    },
-  })
-  fa2.start()
-  fa2Timer = null
-}
-
-function reheat() {
-  // Drag re-heat: a burst of livelier physics, then back to the simmer.
-  if (!graph || graph.order === 0 || graph.order > SETTLE_MAX_NODES) return
-  if (fa2Timer) clearTimeout(fa2Timer)
-  try { fa2?.kill() } catch { /* gone */ }
-  const settings = inferSettings(graph)
-  fa2 = new FA2Layout(graph, {
-    settings: {
-      ...settings,
-      slowDown: (settings.slowDown ?? 1) * 6,
-      gravity: 0.45,
-    },
-  })
-  fa2.start()
-  fa2Timer = setTimeout(simmer, 1600)
-}
-
-function onVisibility() {
-  if (document.hidden) {
-    if (fa2) { try { fa2.stop() } catch { /* gone */ } }
-  } else if (fa2) {
-    try { fa2.start() } catch { /* gone */ }
-  }
-}
-
-// Custom label renderer with dark background plate — uses Georgia for consistency
-function drawLabelWithBg(
-  context: CanvasRenderingContext2D,
-  data: Record<string, any>,
-  settings: Record<string, any>,
-): void {
-  if (!data.label) return
-  const size = settings.labelSize
-  const font = settings.labelFont
-  const weight = settings.labelWeight
-  const color = data.labelColor || 'rgba(255, 255, 255, 0.88)'
-  const bgColor = data.labelBgColor || 'rgba(var(--cp-paper-deep-rgb), 0.75)'
-
-  context.font = `${weight} ${size}px ${font}`
-  const textWidth = context.measureText(data.label).width
-  const x = data.x + data.size + 3
-  const y = data.y + size / 3
-
-  const px = 4, r = 3
-  const rx = x - px, ry = y - size + 1
-  const rw = textWidth + px * 2, rh = size + 3
-  context.fillStyle = bgColor
-  context.beginPath()
-  context.moveTo(rx + r, ry)
-  context.lineTo(rx + rw - r, ry)
-  context.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r)
-  context.lineTo(rx + rw, ry + rh - r)
-  context.quadraticCurveTo(rx + rw, ry + rh, rx + rw - r, ry + rh)
-  context.lineTo(rx + r, ry + rh)
-  context.quadraticCurveTo(rx, ry + rh, rx, ry + rh - r)
-  context.lineTo(rx, ry + r)
-  context.quadraticCurveTo(rx, ry, rx + r, ry)
-  context.closePath()
-  context.fill()
-
-  context.fillStyle = color
-  context.fillText(data.label, x, y)
-}
-
-// Hover plate — warm-white parchment plate + dark ink text, ALWAYS
-// readable regardless of the node's labelColor. Sigma's default hover
-// renderer draws a white plate but inherits the node's label color —
-// our white labels became white-on-white (invisible).
-function drawHoverWithBg(
-  context: CanvasRenderingContext2D,
-  data: Record<string, any>,
-  settings: Record<string, any>,
-): void {
-  if (!data.label) return
-  const size = settings.labelSize
-  const font = settings.labelFont
-  const weight = settings.labelWeight
-
-  context.font = `${weight} ${size}px ${font}`
-  const textWidth = context.measureText(data.label).width
-  const x = data.x + data.size + 3
-  const y = data.y + size / 3
-
-  const px = 6, r = 3
-  const rx = x - px, ry = y - size - 1
-  const rw = textWidth + px * 2, rh = size + 7
-
-  context.save()
-  context.shadowColor = 'rgba(0, 0, 0, 0.5)'
-  context.shadowBlur = 8
-  context.shadowOffsetY = 2
-  context.fillStyle = 'rgba(244, 238, 224, 0.97)'
-  context.beginPath()
-  context.moveTo(rx + r, ry)
-  context.lineTo(rx + rw - r, ry)
-  context.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r)
-  context.lineTo(rx + rw, ry + rh - r)
-  context.quadraticCurveTo(rx + rw, ry + rh, rx + rw - r, ry + rh)
-  context.lineTo(rx + r, ry + rh)
-  context.quadraticCurveTo(rx, ry + rh, rx, ry + rh - r)
-  context.lineTo(rx, ry + r)
-  context.quadraticCurveTo(rx, ry, rx + r, ry)
-  context.closePath()
-  context.fill()
-  context.restore()
-
-  context.fillStyle = 'rgba(20, 17, 10, 0.95)'
-  context.fillText(data.label, x, y)
-}
-
-const BorderedNodeProgram = createNodeBorderProgram({
-  borders: [
-    { size: { value: 0.12 }, color: { value: '#2e2a20' } },
-    { size: { fill: true }, color: { attribute: 'color' } },
-  ],
-  drawLabel: drawLabelWithBg,
-})
+const settle = new OrganicSettleController()
+const stopOrganicSettle = () => settle.stop()
+const startOrganicSettle = () => settle.start(graph)
+const reheat = () => settle.reheat(graph)
+const onVisibility = () => settle.setHidden(document.hidden)
 
 let focusedNode: string | null = null
 let hoveredNode: string | null = null
@@ -655,65 +499,31 @@ function initSigma() {
   focusedNeighbors.clear()
   focusedLabel.value = ''
 
-  graph = new Graph()
-
-  const communities = new Set<number>()
-
-  const drillFilter = drillCommunityId.value
-  const filteredNodes = drillFilter !== null
-    ? graphData.value.nodes.filter(n => n.data.community === drillFilter)
-    : graphData.value.nodes
-  const filteredNodeIds = new Set(filteredNodes.map(n => n.data.id))
-
-  for (const node of filteredNodes) {
-    const mc = node.data.mention_count || 1
-    communities.add(node.data.community)
-    graph.addNode(node.data.id, {
-      label: node.data.label,
-      x: node.data.x,
-      y: node.data.y,
-      size: Math.max(2, Math.min(28, Math.pow(mc, 0.38) * 1.1)),
-      color: TYPE_COLORS[node.data.type] || '#8a8f98aa',
-      labelColor: 'rgba(255, 255, 255, 0.7)',
-      nodeType: node.data.type,
-      community: node.data.community,
-    })
-  }
-
-  const filteredEdges = drillFilter !== null
-    ? graphData.value.edges.filter(e => filteredNodeIds.has(e.data.source) && filteredNodeIds.has(e.data.target))
-    : graphData.value.edges
-
-  for (const edge of filteredEdges) {
-    if (graph.hasNode(edge.data.source) && graph.hasNode(edge.data.target)) {
-      try {
-        graph.addEdge(edge.data.source, edge.data.target, {
-          label: edge.data.label,
-          size: 0.8,
-          color: '#272218',
-        })
-      } catch {
-        // duplicate edge
-      }
-    }
-  }
-
+  const built = buildEntityGraph(graphData.value, TYPE_COLORS, drillCommunityId.value)
+  graph = built.graph
   nodeCount.value = graph.order
   edgeCount.value = graph.size
-  communityCount.value = communities.size
+  communityCount.value = built.communityCount
 
   hubNodes.clear()
-  graph.forEachNode((node) => {
-    if (graph!.degree(node) >= 10) hubNodes.add(node)
-  })
+  for (const n of built.hubNodes) hubNodes.add(n)
+
+  const entityVisualState = {
+    activeTypes: () => activeTypes.value,
+    totalEntityTypes: entityTypes.length,
+    focusedNode: () => focusedNode,
+    focusedNeighbors,
+    chatFocusedNodes,
+    chatFocusedNeighbors,
+    searchMatches,
+    hoveredNode: () => hoveredNode,
+    hubNodes,
+  }
 
   renderer = new Sigma(graph, sigmaContainer.value, {
     defaultEdgeType: 'line',
     edgeProgramClasses: { line: EdgeLineProgram },
     enableEdgeEvents: false,
-    // Sigma v3 keys — the old `drawLabel` key was silently ignored, so the
-    // custom plate renderer never ran: focused labels rendered #000-on-dark
-    // (invisible) and hover used sigma's default white-plate + white text.
     defaultDrawNodeLabel: drawLabelWithBg,
     defaultDrawNodeHover: drawHoverWithBg,
     renderLabels: true,
@@ -729,130 +539,8 @@ function initSigma() {
     stagePadding: 40,
     zIndex: true,
     hideEdgesOnMove: true,
-
-    nodeReducer(node, data) {
-      const res = { ...data }
-      const type = graph!.getNodeAttribute(node, 'nodeType')
-
-      if (activeTypes.value.size < entityTypes.length && !activeTypes.value.has(type)) {
-        res.hidden = true
-        return res
-      }
-
-      if (focusedNode) {
-        if (node === focusedNode) {
-          res.zIndex = 2
-          res.size = (res.size as number) * 1.6
-          res.forceLabel = true
-          res.labelColor = '#000000'
-          res.labelBgColor = 'rgba(255, 255, 255, 0.95)'
-        } else if (focusedNeighbors.has(node)) {
-          res.zIndex = 1
-          res.forceLabel = true
-          res.labelColor = 'rgba(255, 255, 255, 0.92)'
-          res.labelBgColor = 'rgba(var(--cp-paper-deep-rgb), 0.82)'
-        } else {
-          // Unrelated nodes vanish entirely — the focused subgraph gets
-          // the whole stage (and the renderer skips thousands of quads).
-          res.hidden = true
-        }
-        return res
-      }
-
-      if (chatFocusedNodes.size > 0) {
-        if (chatFocusedNodes.has(node)) {
-          res.zIndex = 2
-          res.size = (res.size as number) * 1.6
-          res.forceLabel = true
-          res.labelColor = '#000000'
-          res.labelBgColor = 'rgba(255, 255, 255, 0.95)'
-        } else if (chatFocusedNeighbors.has(node)) {
-          res.zIndex = 1
-          res.forceLabel = true
-          res.labelColor = 'rgba(255, 255, 255, 0.92)'
-          res.labelBgColor = 'rgba(var(--cp-paper-deep-rgb), 0.82)'
-        } else {
-          res.hidden = true
-        }
-        return res
-      }
-
-      if (searchMatches.size > 0) {
-        if (searchMatches.has(node)) {
-          res.zIndex = 1
-          res.color = lighten(res.color as string, 0.3)
-          res.forceLabel = true
-          res.labelColor = 'rgba(255, 255, 255, 0.9)'
-        } else {
-          res.color = 'rgba(var(--cp-ink-rgb), 0.15)'
-          res.size = 1.5
-          res.label = ''
-        }
-        return res
-      }
-
-      if (hoveredNode === node) {
-        res.forceLabel = true
-        res.labelColor = '#000000'
-        res.labelBgColor = 'rgba(255, 255, 255, 0.92)'
-      }
-
-      return res
-    },
-
-    edgeReducer(edge, data) {
-      const res = { ...data }
-
-      if (focusedNode) {
-        if (graph!.extremities(edge).includes(focusedNode)) {
-          res.color = '#8a7a5a'
-          res.size = 1.5
-          res.zIndex = 1
-        } else {
-          res.hidden = true
-        }
-        return res
-      }
-
-      if (chatFocusedNodes.size > 0) {
-        const [src, tgt] = graph!.extremities(edge)
-        if (chatFocusedNodes.has(src) || chatFocusedNodes.has(tgt)) {
-          res.color = '#8a7a5a'
-          res.size = 1.5
-          res.zIndex = 1
-        } else {
-          res.hidden = true
-        }
-        return res
-      }
-
-      if (searchMatches.size > 0) {
-        const [src, tgt] = graph!.extremities(edge)
-        if (!searchMatches.has(src) || !searchMatches.has(tgt)) {
-          res.hidden = true
-        } else {
-          res.color = '#4d4430'
-        }
-        return res
-      }
-
-      if (hoveredNode) {
-        const [src, tgt] = graph!.extremities(edge)
-        if (src === hoveredNode || tgt === hoveredNode) {
-          res.color = '#8a7a5a'
-          res.size = 1.5
-          res.zIndex = 1
-          return res
-        }
-      }
-
-      const [src, tgt] = graph!.extremities(edge)
-      if (!hubNodes.has(src) || !hubNodes.has(tgt)) {
-        res.hidden = true
-      }
-
-      return res
-    },
+    nodeReducer: createEntityNodeReducer(graph, entityVisualState),
+    edgeReducer: createEntityEdgeReducer(graph, entityVisualState),
   })
 
   // Entity-view hover only restyles the hovered node + its edges, so a
@@ -943,39 +631,15 @@ function initCommunitySigma() {
   chatFocusedNodes.clear()
   chatFocusedNeighbors.clear()
 
-  graph = new Graph()
-
-  for (const node of communityGraphData.value.nodes) {
-    const size = Math.max(8, Math.min(60, Math.sqrt(node.data.size) * 3))
-    graph.addNode(node.data.id, {
-      label: node.data.label,
-      x: node.data.x,
-      y: node.data.y,
-      size,
-      color: node.data.color,
-      labelColor: 'rgba(255, 255, 255, 0.85)',
-      nodeType: node.data.type,
-      community: node.data.community_id,
-      communityId: node.data.community_id,
-      memberCount: node.data.member_count,
-      summary: node.data.summary,
-      topEntities: node.data.top_entities,
-    })
-  }
-
-  for (const edge of communityGraphData.value.edges) {
-    if (graph.hasNode(edge.data.source) && graph.hasNode(edge.data.target)) {
-      try {
-        graph.addEdge(edge.data.source, edge.data.target, {
-          size: Math.max(0.8, Math.min(3, Math.sqrt(edge.data.weight) * 0.5)),
-          color: '#28231a',
-        })
-      } catch { /* dup */ }
-    }
-  }
-
+  graph = buildCommunityGraph(communityGraphData.value)
   nodeCount.value = graph.order
   edgeCount.value = graph.size
+
+  const communityVisualState = {
+    hoveredNode: () => hoveredNode,
+    hoveredNeighbors,
+    searchMatches,
+  }
 
   renderer = new Sigma(graph, sigmaContainer.value, {
     defaultNodeType: 'bordered',
@@ -997,48 +661,8 @@ function initCommunitySigma() {
     defaultEdgeColor: '#28231a',
     stagePadding: 60,
     zIndex: true,
-
-    nodeReducer(node, data) {
-      const res = { ...data }
-      if (hoveredNode) {
-        if (hoveredNode === node) {
-          res.zIndex = 2
-          res.size = (res.size as number) * 1.18
-          res.forceLabel = true
-          res.labelColor = '#000000'
-          res.labelBgColor = 'rgba(255, 255, 255, 0.95)'
-        } else if (hoveredNeighbors.has(node)) {
-          res.zIndex = 1
-          res.forceLabel = true
-          res.labelColor = 'rgba(255, 255, 255, 0.92)'
-        } else {
-          res.color = 'rgba(var(--cp-ink-rgb), 0.30)'
-          res.label = ''
-        }
-      }
-      if (searchMatches.size > 0) {
-        if (searchMatches.has(node)) {
-          res.forceLabel = true
-          res.zIndex = 1
-        } else {
-          res.color = 'rgba(var(--cp-ink-rgb), 0.15)'
-          res.size = 3
-          res.label = ''
-        }
-      }
-      return res
-    },
-
-    edgeReducer(edge, data) {
-      const res = { ...data }
-      if (searchMatches.size > 0) {
-        const [src, tgt] = graph!.extremities(edge)
-        if (!searchMatches.has(src) && !searchMatches.has(tgt)) {
-          res.hidden = true
-        }
-      }
-      return res
-    },
+    nodeReducer: createCommunityNodeReducer(communityVisualState),
+    edgeReducer: createCommunityEdgeReducer(graph, communityVisualState),
   })
 
   renderer.on('enterNode', ({ node }) => {
@@ -1104,15 +728,6 @@ async function switchToEntityView() {
     initSigma()
     loading.value = false
   })
-}
-
-function lighten(hex: string, amount: number): string {
-  if (hex.startsWith('rgba') || hex.startsWith('rgb(')) return hex
-  const h = hex.replace('#', '')
-  const r = Math.min(255, parseInt(h.substring(0, 2), 16) + Math.round(255 * amount))
-  const g = Math.min(255, parseInt(h.substring(2, 4), 16) + Math.round(255 * amount))
-  const b = Math.min(255, parseInt(h.substring(4, 6), 16) + Math.round(255 * amount))
-  return `rgb(${r}, ${g}, ${b})`
 }
 
 // Search: instant local substring pass for immediate feedback, then a

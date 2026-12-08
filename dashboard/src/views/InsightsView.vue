@@ -189,6 +189,7 @@ import Dotty from '@/components/Dotty.vue'
 import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { staggerStyle } from '@/composables/useStaggerIndex'
+import { formatDate, toRoman } from '@/utils/format'
 
 interface Insight {
   id: string
@@ -280,25 +281,6 @@ function trim(s: string | undefined | null, n: number) {
   if (!s) return ''
   const str = String(s)
   return str.length > n ? str.slice(0, n).replace(/\s+\S*$/, '') + '…' : str
-}
-
-function formatDate(s?: string) {
-  if (!s) return ''
-  return new Date(s).toLocaleDateString('en-GB', {
-    year: 'numeric', month: 'short', day: 'numeric',
-  })
-}
-
-function toRoman(n: number): string {
-  const roman: [number, string][] = [
-    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'],
-    [5, 'V'], [4, 'IV'], [1, 'I'],
-  ]
-  let out = ''
-  for (const [val, sym] of roman) {
-    while (n >= val) { out += sym; n -= val }
-  }
-  return out
 }
 
 watch([since, minConfidence], () => loadInsights(false))
