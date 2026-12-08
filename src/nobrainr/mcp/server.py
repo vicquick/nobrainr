@@ -4022,12 +4022,11 @@ async def distill_search(
     embedding = await embed_text(query)
     results = await queries.search_memories(
         embedding=embedding,
-        query_text=query,
+        text_query=query,
         limit=limit,
         threshold=threshold,
         tags=tags,
         category=category,
-        hybrid=True,
     )
 
     distill_q = question or query
@@ -4099,11 +4098,10 @@ async def code_search(
 
     results = await queries.search_memories(
         embedding=embedding,
-        query_text=query,
+        text_query=query,
         limit=limit,
         threshold=0.3,
         tags=tags_filter if kind else ["code", "indexed"],
-        hybrid=True,
     )
 
     # Format results to show symbol info compactly
