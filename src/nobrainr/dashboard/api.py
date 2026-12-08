@@ -19,7 +19,7 @@ from nobrainr.db import queries
 from nobrainr.db import write_queue
 from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, EmbedTimeout
 from nobrainr.events import subscribe
-from nobrainr.extraction.llm import _direct_slots_url
+from nobrainr.extraction.llm import direct_slots_url
 
 log = logging.getLogger(__name__)
 
@@ -2038,7 +2038,7 @@ async def api_llm_queue(request: Request) -> JSONResponse:
                 # rather than emit misleading nulls for them. The upstream's
                 # own port, never /upstream/<model>/ (that route loads the
                 # model; a model stopping between /running and here came back).
-                slots_url = _direct_slots_url(entry.get("proxy")) if state == "ready" else None
+                slots_url = direct_slots_url(entry.get("proxy")) if state == "ready" else None
                 if slots_url and "embed" not in model and "rerank" not in model:
                     try:
                         sr = await client.get(slots_url)
