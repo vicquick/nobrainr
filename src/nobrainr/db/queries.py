@@ -5500,143 +5500,15 @@ async def expire_code_symbols(memory_ids: list[str], *, reason: str = "code_inde
 
 
 # ──────────────────────────────────────────────
-# Agent presence (agent-comms layer, 2026-08-15)
+# Agent presence & meetings — owned by nobrainr.services.comms (re-exported for compat)
 # ──────────────────────────────────────────────
 
-async def upsert_agent_presence(
-    agent: str,
-    machine: str,
-    *,
-    status: str = "active",
-    task: str | None = None,
-    session_ref: str | None = None,
-) -> None:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO agent_presence (agent, machine, status, task, session_ref, last_seen)
-            VALUES ($1, $2, $3, $4, $5, now())
-            ON CONFLICT (agent, machine) DO UPDATE
-                SET status = EXCLUDED.status,
-                    task = COALESCE(EXCLUDED.task, agent_presence.task),
-                    session_ref = COALESCE(EXCLUDED.session_ref, agent_presence.session_ref),
-                    last_seen = now()
-            """,
-            agent[:80], machine[:80], status[:40],
-            (task or None) and task[:300], session_ref,
-        )
-
-
-async def list_agent_presence(active_within_s: int = 300) -> list[dict]:
-    """Roster of agents seen within the window, freshest first."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT agent, machine, status, task, session_ref, last_seen,
-                   extract(epoch FROM (now() - last_seen))::int AS age_s
-            FROM agent_presence
-            WHERE last_seen > now() - make_interval(secs => $1)
-            ORDER BY last_seen DESC
-            """,
-            active_within_s,
-        )
-        return [dict(r) for r in rows]
-
-
-async def fetch_agent_inbox(
-    agent: str,
-    *,
-    since: datetime | None = None,
-    thread_id: str | None = None,
-    limit: int = 20,
-) -> list[dict]:
-    """Agent messages addressed to ``agent`` or 'all', newest first.
-
-    msg_wait only sees what arrives while someone listens; this is the
-    durable catch-up over the same agent-comm memories msg_send writes.
-    """
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT id, summary, content, tags, created_at
-            FROM memories
-            WHERE category = 'agent-comm'
-              AND tags && $1::text[]
-              AND ($2::timestamptz IS NULL OR created_at > $2)
-              AND ($3::text IS NULL OR $3 = ANY(tags))
-            ORDER BY created_at DESC
-            LIMIT $4
-            """,
-            [f"to:{agent}", "to:all"],
-            since,
-            f"thread:{thread_id}" if thread_id else None,
-            limit,
-        )
-        return [dict(r) for r in rows]
-
-
-async def create_meeting(
-    question: str, moderator: str, participants: list[str], deadline_s: int,
-) -> dict:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            INSERT INTO agent_meetings (question, moderator, participants, deadline)
-            VALUES ($1, $2, $3, now() + make_interval(secs => $4))
-            RETURNING *
-            """,
-            question, moderator[:80], [p[:80] for p in participants], deadline_s,
-        )
-        return dict(row)
-
-
-async def get_meeting(meeting_id: str) -> dict | None:
-    """Meeting row plus its answers (``answers``: list of dicts)."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT * FROM agent_meetings WHERE id = $1::uuid", meeting_id,
-        )
-        if row is None:
-            return None
-        answers = await conn.fetch(
-            """
-            SELECT agent, answer, answered_at FROM agent_meeting_answers
-            WHERE meeting_id = $1::uuid ORDER BY answered_at
-            """,
-            meeting_id,
-        )
-        meeting = dict(row)
-        meeting["answers"] = [dict(a) for a in answers]
-        return meeting
-
-
-async def upsert_meeting_answer(meeting_id: str, agent: str, answer: str) -> None:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO agent_meeting_answers (meeting_id, agent, answer)
-            VALUES ($1::uuid, $2, $3)
-            ON CONFLICT (meeting_id, agent) DO UPDATE
-                SET answer = EXCLUDED.answer, answered_at = now()
-            """,
-            meeting_id, agent, answer,
-        )
-
-
-async def close_meeting(meeting_id: str, decision_ref: str | None) -> None:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            UPDATE agent_meetings
-            SET status = 'closed', decision_ref = $2, closed_at = now()
-            WHERE id = $1::uuid
-            """,
-            meeting_id, decision_ref,
-        )
+from nobrainr.services.comms import (  # noqa: E402, F401
+    close_meeting,
+    create_meeting,
+    fetch_agent_inbox,
+    get_meeting,
+    list_agent_presence,
+    upsert_agent_presence,
+    upsert_meeting_answer,
+)

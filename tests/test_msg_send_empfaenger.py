@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from nobrainr.mcp import server
+from nobrainr.services import comms
 
 
 @pytest.mark.parametrize("to, erwartet", [
@@ -31,11 +31,11 @@ from nobrainr.mcp import server
     ("", []), (" , ", []), ([], []), (None, []),
 ])
 def test_recipients_are_read_from_strings_and_lists(to, erwartet):
-    assert server._recipient_list(to) == erwartet
+    assert comms.parse_recipients(to) == erwartet
 
 
 def test_a_name_is_not_split_at_spaces():
-    assert server._recipient_list("my agent") == ["my agent"]
+    assert comms.parse_recipients("my agent") == ["my agent"]
 
 
 def _pool():
@@ -55,7 +55,7 @@ async def test_comma_string_gets_one_tag_per_recipient_and_notifies_each():
         patch("nobrainr.services.memory.store_memory_with_extraction", store),
         patch("nobrainr.db.pool.get_pool", AsyncMock(return_value=pool)),
     ):
-        out = await server.msg_send(
+        out = await comms.send_message(
             to="bimavo-viewer, bimavo-ceo", subject="Gegenlesen", body="Bitte den Diff lesen.",
             from_agent='"bimavo-sweep"',
         )
@@ -71,4 +71,4 @@ async def test_comma_string_gets_one_tag_per_recipient_and_notifies_each():
 
 
 async def test_no_recipient_is_still_refused():
-    assert "error" in await server.msg_send(to=" , ", subject="s", body="b", from_agent="a")
+    assert "error" in await comms.send_message(to=" , ", subject="s", body="b", from_agent="a")

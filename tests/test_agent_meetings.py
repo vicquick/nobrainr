@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-from nobrainr.mcp import server
+from nobrainr.services import comms
 
 
 def _now() -> datetime:
@@ -35,18 +35,18 @@ def _meeting(answers=(), *, deadline_in_s=600, status="open", participants=("cto
 
 def test_blind_until_everyone_answered():
     m = _meeting([("cto", "yes")])
-    assert server._meeting_revealed(m) is False
+    assert comms.is_meeting_revealed(m) is False
     m = _meeting([("cto", "yes"), ("recht", "no")])
-    assert server._meeting_revealed(m) is True
+    assert comms.is_meeting_revealed(m) is True
 
 
 def test_deadline_reveals_partial_answers():
     m = _meeting([("cto", "yes")], deadline_in_s=-1)
-    assert server._meeting_revealed(m) is True
+    assert comms.is_meeting_revealed(m) is True
 
 
 def test_closed_meeting_is_revealed():
-    assert server._meeting_revealed(_meeting(status="closed")) is True
+    assert comms.is_meeting_revealed(_meeting(status="closed")) is True
 
 
 # ── blinding is server-side ──────────────────
@@ -54,9 +54,9 @@ def test_closed_meeting_is_revealed():
 
 async def test_status_hides_other_answers_before_reveal():
     m = _meeting([("cto", "yes, ship"), ("recht", "")][:1])
-    with patch.object(server.queries, "get_meeting", AsyncMock(return_value=m)):
-        as_recht = await server.meeting_status(str(m["id"]), "recht")
-        as_cto = await server.meeting_status(str(m["id"]), "cto")
+    with patch.object(comms, "get_meeting", AsyncMock(return_value=m)):
+        as_recht = await comms.get_meeting_status(str(m["id"]), "recht")
+        as_cto = await comms.get_meeting_status(str(m["id"]), "cto")
     assert as_recht["revealed"] is False
     assert "answers" not in as_recht
     assert as_recht["own_answer"] is None
@@ -67,8 +67,8 @@ async def test_status_hides_other_answers_before_reveal():
 
 async def test_status_shows_all_answers_after_deadline():
     m = _meeting([("cto", "yes")], deadline_in_s=-5)
-    with patch.object(server.queries, "get_meeting", AsyncMock(return_value=m)):
-        view = await server.meeting_status(str(m["id"]), "recht")
+    with patch.object(comms, "get_meeting", AsyncMock(return_value=m)):
+        view = await comms.get_meeting_status(str(m["id"]), "recht")
     assert view["revealed"] is True
     assert [a["answer"] for a in view["answers"]] == ["yes"]
 
@@ -78,9 +78,9 @@ async def test_status_shows_all_answers_after_deadline():
 
 async def test_answer_rejected_for_non_participant_and_after_reveal():
     m = _meeting([("cto", "yes"), ("recht", "no")])
-    with patch.object(server.queries, "get_meeting", AsyncMock(return_value=m)):
-        assert "error" in await server.meeting_answer(str(m["id"]), "kosten", "x")
-        assert "revealed" in (await server.meeting_answer(str(m["id"]), "cto", "x"))["error"]
+    with patch.object(comms, "get_meeting", AsyncMock(return_value=m)):
+        assert "error" in await comms.submit_meeting_answer(str(m["id"]), "kosten", "x")
+        assert "revealed" in (await comms.submit_meeting_answer(str(m["id"]), "cto", "x"))["error"]
 
 
 async def test_last_answer_reveals_and_notifies_moderator():
@@ -91,11 +91,11 @@ async def test_last_answer_reveals_and_notifies_moderator():
     upsert = AsyncMock()
     send = AsyncMock(return_value={"sent": True})
     with (
-        patch.object(server.queries, "get_meeting", AsyncMock(side_effect=[before, after])),
-        patch.object(server.queries, "upsert_meeting_answer", upsert),
-        patch.object(server, "msg_send", send),
+        patch.object(comms, "get_meeting", AsyncMock(side_effect=[before, after])),
+        patch.object(comms, "upsert_meeting_answer", upsert),
+        patch.object(comms, "send_message", send),
     ):
-        out = await server.meeting_answer(str(before["id"]), "recht", " no ")
+        out = await comms.submit_meeting_answer(str(before["id"]), "recht", " no ")
     assert out == {"recorded": True, "revealed": True}
     upsert.assert_awaited_once_with(str(before["id"]), "recht", "no")
     assert send.await_args.kwargs["to"] == "ceo"
@@ -105,17 +105,17 @@ async def test_last_answer_reveals_and_notifies_moderator():
 
 
 async def test_ask_many_validates_size_and_messages_participants():
-    assert "error" in await server.ask_many("q?", ["cto"], from_agent="ceo")
-    assert "error" in await server.ask_many("q?", list("abcdef"), from_agent="ceo")
+    assert "error" in await comms.open_meeting("q?", ["cto"], from_agent="ceo")
+    assert "error" in await comms.open_meeting("q?", list("abcdef"), from_agent="ceo")
 
     m = _meeting()
     create = AsyncMock(return_value=m)
     send = AsyncMock(return_value={"sent": True})
     with (
-        patch.object(server.queries, "create_meeting", create),
-        patch.object(server, "msg_send", send),
+        patch.object(comms, "create_meeting", create),
+        patch.object(comms, "send_message", send),
     ):
-        out = await server.ask_many("Ship X?", ["cto", "recht", "cto"], from_agent="ceo")
+        out = await comms.open_meeting("Ship X?", ["cto", "recht", "cto"], from_agent="ceo")
     assert out["participants"] == ["cto", "recht"]
     assert create.await_args.args[2] == ["cto", "recht"]
     kw = send.await_args.kwargs
@@ -128,11 +128,11 @@ async def test_ask_many_validates_size_and_messages_participants():
 
 async def test_close_requires_moderator_and_reveal():
     m = _meeting([("cto", "yes")])
-    with patch.object(server.queries, "get_meeting", AsyncMock(return_value=m)):
-        assert "moderator" in (await server.meeting_close(
-            str(m["id"]), "cto", "s", "d", "r"))["error"]
-        assert "not revealed" in (await server.meeting_close(
-            str(m["id"]), "ceo", "s", "d", "r"))["error"]
+    with patch.object(comms, "get_meeting", AsyncMock(return_value=m)):
+        assert "moderator" in (await comms.close_meeting_with_decision(
+            str(m["id"]), "cto", "s", "d", "r", decision_writer=AsyncMock()))["error"]
+        assert "not revealed" in (await comms.close_meeting_with_decision(
+            str(m["id"]), "ceo", "s", "d", "r", decision_writer=AsyncMock()))["error"]
 
 
 async def test_close_stores_decision_with_positions_and_dissent():
@@ -141,14 +141,15 @@ async def test_close_stores_decision_with_positions_and_dissent():
     close = AsyncMock()
     send = AsyncMock(return_value={"sent": True})
     with (
-        patch.object(server.queries, "get_meeting", AsyncMock(return_value=m)),
-        patch.object(server.queries, "close_meeting", close),
-        patch.object(server, "decision_store", store),
-        patch.object(server, "msg_send", send),
+        patch.object(comms, "get_meeting", AsyncMock(return_value=m)),
+        patch.object(comms, "close_meeting", close),
+        patch.object(comms, "send_message", send),
     ):
-        out = await server.meeting_close(
+        out = await comms.close_meeting_with_decision(
             str(m["id"]), "ceo", "bimavo/release", "Wait for AVV",
-            "Legal risk outweighs a week", dissent=["cto: would ship now"],
+            "Legal risk outweighs a week",
+            decision_writer=store,
+            dissent=["cto: would ship now"],
         )
     assert out == {"closed": True, "decision_ref": "q-1"}
     kw = store.await_args.kwargs
@@ -180,7 +181,7 @@ async def test_msg_send_list_recipients_tags_and_thread():
         patch("nobrainr.services.memory.store_memory_with_extraction", store),
         patch("nobrainr.db.pool.get_pool", AsyncMock(return_value=pool)),
     ):
-        out = await server.msg_send(
+        out = await comms.send_message(
             to=["cto", "recht", "cto"], subject="Lesung", body="Bitte lesen.",
             from_agent="ceo", reply_to="m-0",
         )
@@ -199,7 +200,7 @@ async def test_msg_send_single_recipient_unchanged_shape():
         patch("nobrainr.services.memory.store_memory_with_extraction", store),
         patch("nobrainr.db.pool.get_pool", AsyncMock(return_value=pool)),
     ):
-        await server.msg_send(to="cto", subject="Lesung", body="Bitte lesen.", from_agent="ceo")
+        await comms.send_message(to="cto", subject="Lesung", body="Bitte lesen.", from_agent="ceo")
     tags = store.await_args.kwargs["tags"]
     assert tags == ["agent-msg", "from:ceo", "to:cto"]
 
@@ -211,9 +212,9 @@ async def test_msg_inbox_parses_tags_and_rejects_bad_since():
         "created_at": _now(),
     }
     fetch = AsyncMock(return_value=[row])
-    with patch.object(server.queries, "fetch_agent_inbox", fetch):
-        out = await server.msg_inbox("cto", since="2026-10-30T10:00:00Z", limit=500)
-        bad = await server.msg_inbox("cto", since="yesterday")
+    with patch.object(comms, "fetch_agent_inbox", fetch):
+        out = await comms.get_inbox("cto", since="2026-10-30T10:00:00Z", limit=500)
+        bad = await comms.get_inbox("cto", since="yesterday")
     assert out["messages"][0]["from"] == "ceo"
     assert out["messages"][0]["thread_id"] == "meeting:1"
     assert fetch.await_args.kwargs["limit"] == 100

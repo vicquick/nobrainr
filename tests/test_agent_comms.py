@@ -16,9 +16,9 @@ def test_store_supports_defer_extraction():
 
 
 def test_msg_send_uses_fast_lane_and_notify():
-    from nobrainr.mcp import server
+    from nobrainr.services import comms
 
-    src = inspect.getsource(server.msg_send)
+    src = inspect.getsource(comms.send_message)
     assert "defer_extraction=True" in src
     assert "skip_dedup=True" in src
     assert "pg_notify" in src
@@ -26,9 +26,9 @@ def test_msg_send_uses_fast_lane_and_notify():
 
 
 def test_msg_wait_filters_recipient_and_isolates_connection():
-    from nobrainr.mcp import server
+    from nobrainr.services import comms
 
-    src = inspect.getsource(server.msg_wait)
+    src = inspect.getsource(comms.wait_for_message)
     # 'all' broadcast + addressed delivery only
     assert '(agent, "all")' in src
     # Dedicated connection, never the app pool — LISTEN holds it for
@@ -42,8 +42,8 @@ def test_msg_wait_filters_recipient_and_isolates_connection():
 
 
 def test_presence_upsert_refreshes_last_seen():
-    from nobrainr.db import queries
+    from nobrainr.services import comms
 
-    src = inspect.getsource(queries.upsert_agent_presence)
+    src = inspect.getsource(comms.upsert_agent_presence)
     assert "ON CONFLICT (agent, machine) DO UPDATE" in src
     assert "last_seen = now()" in src

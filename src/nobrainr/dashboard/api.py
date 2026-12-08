@@ -3424,15 +3424,13 @@ async def api_presence(request: Request) -> JSONResponse:
     """Fleet presence roster (agent-comms layer, 2026-08-15). GET lists
     active agents; POST /api/presence/beat lets session-start hooks
     announce without an MCP round-trip."""
-    from nobrainr.db.queries import list_agent_presence
+    from nobrainr.services.comms import get_active_agents
 
     try:
         window = min(int(request.query_params.get("window_s", "300")), 86400)
     except ValueError:
         window = 300
-    roster = await list_agent_presence(active_within_s=window)
-    for r in roster:
-        r["last_seen"] = r["last_seen"].isoformat()
+    roster = await get_active_agents(window_s=window)
     return JSONResponse({"active": roster, "count": len(roster)})
 
 
@@ -3494,7 +3492,7 @@ async def api_memory_store(request: Request) -> JSONResponse:
 
 
 async def api_presence_beat(request: Request) -> JSONResponse:
-    from nobrainr.db.queries import upsert_agent_presence
+    from nobrainr.services.comms import upsert_agent_presence
 
     try:
         body = await request.json()
