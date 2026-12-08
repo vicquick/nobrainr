@@ -5448,6 +5448,57 @@ async def supersede_memory(old_id: str, new_id: str, *, reason: str | None = Non
     return result.endswith("1")
 
 
+async def list_active_code_symbols(index_root: str) -> list[dict]:
+    """Return active code_index memories for a given index_root directory."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id::text AS id, metadata
+            FROM memories
+            WHERE source_type = 'code_index'
+              AND superseded_by IS NULL
+              AND (valid_to IS NULL OR valid_to > now())
+              AND metadata->>'index_root' = $1
+            """,
+            index_root,
+        )
+    out = []
+    for r in rows:
+        meta = r["metadata"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        out.append({"id": r["id"], "metadata": meta or {}})
+    return out
+
+
+async def expire_code_symbols(memory_ids: list[str], *, reason: str = "code_index_removed") -> int:
+    """Expire removed code_index symbols (strictly scoped to source_type='code_index')."""
+    if not memory_ids:
+        return 0
+    pool = await get_pool()
+    uuids = [UUID(str(mid)) for mid in memory_ids]
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            """
+            UPDATE memories
+            SET valid_to = now(),
+                updated_at = now(),
+                metadata = COALESCE(metadata, '{}'::jsonb)
+                    || jsonb_build_object('expired_reason', $2::text)
+            WHERE id = ANY($1::uuid[])
+              AND source_type = 'code_index'
+              AND (valid_to IS NULL OR valid_to > now())
+            """,
+            uuids,
+            reason,
+        )
+    try:
+        return int(result.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
 # ──────────────────────────────────────────────
 # Agent presence (agent-comms layer, 2026-08-15)
 # ──────────────────────────────────────────────

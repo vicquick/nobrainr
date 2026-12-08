@@ -4044,18 +4044,22 @@ async def code_index(
     tags: list[str] | None = None,
     source_machine: str | None = None,
     extensions: list[str] | None = None,
+    exclude_dirs: list[str] | None = None,
+    max_files: int = 2000,
 ) -> dict:
     """Index a codebase by extracting code symbols (functions, classes, methods).
 
     Uses AST parsing to extract symbols with their signatures, docstrings,
-    and line numbers. Stores each symbol as a memory for future retrieval.
-    Inspired by jcodemunch-mcp — enables 99% token savings for code exploration.
+    and line numbers. Incrementally skips unchanged symbols, supersedes modified
+    ones, and expires deleted symbols.
 
     Args:
         directory: Path to the code directory to index.
         tags: Additional tags (always includes "code", "indexed").
         source_machine: Machine identifier.
         extensions: File extensions to index (default: [".py"]).
+        exclude_dirs: Directory names to skip (e.g. ["tests", "alembic"]).
+        max_files: Maximum number of files to scan (default: 2000).
     """
     from nobrainr.services.code_index import index_directory
 
@@ -4069,6 +4073,8 @@ async def code_index(
         tags=tags,
         source_machine=source_machine,
         extensions=extensions,
+        exclude_dirs=exclude_dirs,
+        max_files=max_files,
     )
 
 
@@ -4092,16 +4098,16 @@ async def code_search(
         limit: Max results (default 10).
     """
     embedding = await embed_text(query)
-    tags_filter = ["code", "indexed"]
-    if kind:
-        tags_filter.append(f"kind:{kind}")
+    tags_filter = [f"kind:{kind}"] if kind else None
 
     results = await queries.search_memories(
         embedding=embedding,
         text_query=query,
         limit=limit,
         threshold=0.3,
-        tags=tags_filter if kind else ["code", "indexed"],
+        tags=tags_filter,
+        category="code",
+        source_type="code_index",
     )
 
     # Format results to show symbol info compactly
