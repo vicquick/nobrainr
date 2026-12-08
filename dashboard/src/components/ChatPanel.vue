@@ -210,7 +210,6 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useChatStore } from '@/stores/chat'
 import { api } from '@/api/transport'
-import type { ChatSources } from '@/types'
 
 // Canonical manuscript pigments — keep in sync with GraphView TYPE_COLORS
 const TYPE_COLORS: Record<string, string> = {
@@ -372,10 +371,6 @@ function toggleSources(msgId: string) {
   if (s.has(msgId)) s.delete(msgId)
   else s.add(msgId)
   expandedSources.value = s
-}
-
-function highlightEntity(sources: ChatSources) {
-  chatStore.currentSources = sources
 }
 
 function focusSingleEntity(entityId: string) {

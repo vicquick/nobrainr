@@ -36,22 +36,22 @@
       <p class="forces-head">Forces</p>
       <label class="force-row">
         <span>Center force</span>
-        <input type="range" min="0" max="1" step="0.05" v-model.number="fCenter" @input="applyForces" />
+        <input type="range" min="0" max="1" step="0.05" v-model.number="fCenter" @input="() => applyForces()" />
         <em>{{ fCenter.toFixed(2) }}</em>
       </label>
       <label class="force-row">
         <span>Repel force</span>
-        <input type="range" min="0" max="2" step="0.05" v-model.number="fRepel" @input="applyForces" />
+        <input type="range" min="0" max="2" step="0.05" v-model.number="fRepel" @input="() => applyForces()" />
         <em>{{ fRepel.toFixed(2) }}</em>
       </label>
       <label class="force-row">
         <span>Link force</span>
-        <input type="range" min="0" max="1" step="0.05" v-model.number="fLink" @input="applyForces" />
+        <input type="range" min="0" max="1" step="0.05" v-model.number="fLink" @input="() => applyForces()" />
         <em>{{ fLink.toFixed(2) }}</em>
       </label>
       <label class="force-row">
         <span>Link distance</span>
-        <input type="range" min="10" max="200" step="5" v-model.number="fDist" @input="applyForces" />
+        <input type="range" min="10" max="200" step="5" v-model.number="fDist" @input="() => applyForces()" />
         <em>{{ fDist }}</em>
       </label>
       <label class="force-row">
@@ -221,7 +221,7 @@ let destroyed = false
 let buildGen = 0
 
 /* ── link mesh state ─────────────────────────────────────────────── */
-let linkMesh: Mesh | null = null
+let linkMesh: Mesh<MeshGeometry, Shader> | null = null
 let posBuf: Buffer | null = null
 let styleBuf: Buffer | null = null
 let posArr: Float32Array = new Float32Array(0)
@@ -287,7 +287,6 @@ function snapshot(n: StarNode): FocusInfo {
    arms the single shared 200ms animation; the ticker does the lerping. */
 function applyHighlight(newId: number | null) {
   highlightId = newId
-  const n = nodes.length
   const L = linkPairs.length / 2
   if (newId === null) {
     nodeAlphaTo.fill(1)

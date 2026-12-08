@@ -261,11 +261,6 @@ interface Entry {
   community_id?: number
 }
 
-interface ConvMessage { role: string; content: string; timestamp?: number; _globalIdx: number }
-interface OriginConv { title: string; model?: string; original_date?: string; message_count: number; messages: any[]; window_index: number; total_windows: number; window_start: number; window_end: number }
-interface OriginDoc { file_path?: string; document_title?: string; chunk_index: number; chunk_total: number; contextual_prefix?: string; chunks: any[] }
-interface Origin { memory_id: string; source_type: string; origin_kind: string; conversation?: OriginConv; document?: OriginDoc; self_content?: string; self_metadata?: Record<string, unknown> }
-
 const chapters = ref<Chapter[]>([])
 const entries = ref<Entry[]>([])
 const selectedChapter = ref<Chapter | null>(null)

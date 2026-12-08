@@ -457,10 +457,11 @@ function clampSidebarWidth(w: number): number {
 }
 
 const darkPreview = usePersistedBool(DARK_PREVIEW_KEY, false)
-const persistedSidebarWidth = usePersistedNumber(SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH, {
-  min: MIN_SIDEBAR_WIDTH,
-  max: 720,
-})
+const persistedSidebarWidth = usePersistedNumber(
+  SIDEBAR_WIDTH_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
+  clampSidebarWidth
+)
 const sidebarWidth = ref(clampSidebarWidth(persistedSidebarWidth.value))
 const resizing = ref(false)
 

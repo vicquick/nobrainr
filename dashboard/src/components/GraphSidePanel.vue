@@ -155,7 +155,7 @@ function trimContent(content: string): string {
   return content.slice(0, 120).trimEnd() + '…'
 }
 
-function memoryPreview(mem: { summary?: string; content?: string }): string {
+function memoryPreview(mem: { summary?: string | null; content?: string | null }): string {
   const text = mem.summary || trimContent(mem.content ?? '')
   return highlightMatches(text, props.highlight)
 }

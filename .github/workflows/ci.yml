@@ -48,7 +48,7 @@ jobs:
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
       - run: npm test
-      - run: npx vue-tsc --noEmit
+      - run: npx vue-tsc -p tsconfig.app.json --noEmit
       - run: npx vite build
       - name: Initial-bundle gz budget
         # Fails the PR if the initial-route chunk grows past the

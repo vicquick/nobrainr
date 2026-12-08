@@ -29,15 +29,15 @@
             class="folio-input"
             type="text"
             placeholder="search the conversations…"
-            @keyup.enter="search"
+            @keyup.enter="() => search()"
           />
         </div>
-        <select v-model="sourceFilter" class="folio-select" @change="search">
+        <select v-model="sourceFilter" class="folio-select" @change="() => search()">
           <option :value="null">All sources</option>
           <option value="chatgpt">ChatGPT</option>
           <option value="claude_web">Claude</option>
         </select>
-        <button class="folio-button" :disabled="loading" @click="search">
+        <button class="folio-button" :disabled="loading" @click="() => search()">
           <Dotty v-if="loading" />
           <span v-else>seek</span>
         </button>
