@@ -117,6 +117,16 @@ const router = createRouter({
       name: 'thread-detail',
       component: () => import('@/views/ThreadDetailView.vue'),
     },
+    {
+      path: '/artifacts',
+      name: 'artifacts',
+      component: () => import('@/views/ArtifactsView.vue'),
+    },
+    {
+      path: '/artifacts/:slug',
+      name: 'artifact-detail',
+      component: () => import('@/views/ArtifactsView.vue'),
+    },
   ],
 })
 

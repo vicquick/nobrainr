@@ -5191,3 +5191,156 @@ async def meeting_close(
         thread_id=f"meeting:{meeting_id}",
     )
     return {"closed": True, "decision_ref": decision_ref}
+
+
+# ──────────────────────────────────────────────
+# Tools: artifacts (versioned HTML/MD/SVG/React/Canvas store)
+# ──────────────────────────────────────────────
+
+@mcp.tool()
+async def artifact_store(
+    slug: str,
+    title: str,
+    content: str,
+    content_type: str = "text/html",
+    files: dict[str, str] | None = None,
+    summary: str | None = None,
+    tags: list[str] | None = None,
+    source: str = "agy",
+    issue_refs: list[str] | None = None,
+    metadata: dict | None = None,
+    change_note: str | None = None,
+    source_machine: str | None = None,
+) -> dict:
+    """Store or update a versioned artifact (HTML mockup, Design Canvas bundle, Markdown, SVG, React).
+
+    Idempotent: identical content + metadata returns status="unchanged" without
+    bumping version. Otherwise increments version, records an immutable snapshot
+    in artifact_versions, and syncs a metadata-only summary memory (no raw HTML)
+    so memory_search also discovers the artifact.
+
+    Args:
+        slug: URL-safe identifier (^[a-z0-9][a-z0-9_-]{0,127}$), e.g. "lage-dwg".
+        title: Human-readable title.
+        content: Entry document content (UTF-8, max 2 MiB).
+        content_type: One of text/html, text/markdown, image/svg+xml,
+            application/vnd.ant.react, application/json, text/plain.
+        files: Optional dict of {filename: content} for multi-board Design Canvas
+            bundles (*.dc.html, canvas.json). Max 50 files, 5 MiB total UTF-8.
+        summary: Short description indexed for search and shown in listings.
+        tags: Optional list of tags.
+        source: Origin ("claude-code", "agy", or "manual").
+        issue_refs: Optional list of issue references, e.g. ["bimavo#8257"].
+        metadata: Optional extra metadata (e.g. claude_id_old, claude_id_new, board_order).
+        change_note: Optional version changelog note.
+        source_machine: Optional machine identifier (e.g. "bimavo").
+    """
+    from nobrainr.services.artifacts import store_artifact
+
+    try:
+        return await store_artifact(
+            slug=slug,
+            title=title,
+            content=content,
+            content_type=content_type,
+            files=files,
+            summary=summary,
+            tags=tags,
+            source=source,
+            issue_refs=issue_refs,
+            metadata=metadata,
+            change_note=change_note,
+            source_machine=source_machine,
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+async def artifact_get(
+    slug: str,
+    version: int | None = None,
+    file: str | None = None,
+    include_content: bool = True,
+) -> dict:
+    """Fetch a stored artifact by slug (latest or specific version, optionally a specific bundle file).
+
+    Args:
+        slug: Artifact slug.
+        version: Optional version number (defaults to latest).
+        file: Optional bundled filename (e.g. "Viewer.dc.html") from available_files.
+        include_content: If False, return metadata + available_files without the body.
+    """
+    from nobrainr.services.artifacts import get_artifact
+
+    try:
+        art = await get_artifact(
+            slug,
+            version=version,
+            file=file,
+            include_content=include_content,
+        )
+    except (ValueError, KeyError) as exc:
+        return {"error": str(exc)}
+    if art is None:
+        return {"error": f"Artifact {slug!r} (version={version}) not found"}
+    return art
+
+
+@mcp.tool()
+async def artifact_list(
+    source: str | None = None,
+    tag: str | None = None,
+    issue_ref: str | None = None,
+    content_type: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """List stored artifacts with metadata, version info, and available bundle files.
+
+    Args:
+        source: Filter by source ("claude-code", "agy", "manual").
+        tag: Filter by tag.
+        issue_ref: Filter by issue reference (e.g. "bimavo#8257").
+        content_type: Filter by MIME content_type.
+        limit: Max results (1..200, default 50).
+        offset: Pagination offset.
+    """
+    from nobrainr.services.artifacts import list_artifacts
+
+    return await list_artifacts(
+        source=source,
+        tag=tag,
+        issue_ref=issue_ref,
+        content_type=content_type,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@mcp.tool()
+async def artifact_search(
+    query: str,
+    source: str | None = None,
+    tag: str | None = None,
+    issue_ref: str | None = None,
+    limit: int = 10,
+) -> list[dict]:
+    """Search stored artifacts by hybrid vector + full-text query.
+
+    Args:
+        query: Natural language or keyword search query.
+        source: Optional source filter ("claude-code", "agy", "manual").
+        tag: Optional tag filter.
+        issue_ref: Optional issue reference filter.
+        limit: Max results (default 10).
+    """
+    from nobrainr.services.artifacts import search_artifacts
+
+    return await search_artifacts(
+        query,
+        source=source,
+        tag=tag,
+        issue_ref=issue_ref,
+        limit=limit,
+    )

@@ -3578,6 +3578,206 @@ api_routes = [
 ]
 
 
+# --- Artifacts API (versioned HTML/MD/SVG/React/Canvas store + sandboxed preview) ---
+
+
+def _parse_optional_int(raw: str | None, name: str) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise BadParam(f"Invalid integer for {name!r}") from exc
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """Read request body with a strict byte cap BEFORE JSON parsing."""
+    cl = request.headers.get("content-length")
+    if cl:
+        try:
+            if int(cl) > max_bytes:
+                raise ValueError("Payload too large")
+        except ValueError as exc:
+            if "Payload too large" in str(exc):
+                raise
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError("Payload too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def api_artifacts_list(request: Request) -> JSONResponse:
+    """List or search stored artifacts (metadata only, no raw HTML bodies)."""
+    from nobrainr.services.artifacts import list_artifacts, search_artifacts
+
+    qp = request.query_params
+    q = (qp.get("q") or "").strip()
+    source = (qp.get("source") or "").strip() or None
+    tag = (qp.get("tag") or "").strip() or None
+    issue_ref = (qp.get("issue_ref") or "").strip() or None
+    content_type = (qp.get("content_type") or "").strip() or None
+    limit = _parse_optional_int(qp.get("limit"), "limit") or 50
+    offset = _parse_optional_int(qp.get("offset"), "offset") or 0
+
+    if q:
+        hits = await search_artifacts(
+            q, source=source, tag=tag, issue_ref=issue_ref, limit=limit,
+        )
+        return JSONResponse({"total": len(hits), "limit": limit, "offset": 0, "artifacts": hits})
+
+    res = await list_artifacts(
+        source=source,
+        tag=tag,
+        issue_ref=issue_ref,
+        content_type=content_type,
+        limit=limit,
+        offset=offset,
+    )
+    return JSONResponse(res)
+
+
+async def api_artifacts_store(request: Request) -> JSONResponse:
+    """Create or version-bump an artifact (validates UTF-8 byte caps before JSON decode)."""
+    from nobrainr.services.artifacts import MAX_HTTP_BODY_BYTES, store_artifact
+
+    try:
+        raw = await _read_bounded_body(request, MAX_HTTP_BODY_BYTES)
+    except ValueError:
+        return JSONResponse(
+            {"error": f"Request body exceeds {MAX_HTTP_BODY_BYTES} bytes"},
+            status_code=413,
+        )
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BadParam(f"Invalid JSON body: {exc}") from exc
+    if not isinstance(body, dict):
+        raise BadParam("JSON body must be an object")
+
+    for req_field in ("slug", "title", "content"):
+        if req_field not in body:
+            raise BadParam(f"Missing required field {req_field!r}")
+
+    try:
+        res = await store_artifact(
+            slug=body["slug"],
+            title=body["title"],
+            content=body["content"],
+            content_type=body.get("content_type", "text/html"),
+            files=body.get("files"),
+            summary=body.get("summary"),
+            tags=body.get("tags"),
+            source=body.get("source", "agy"),
+            issue_refs=body.get("issue_refs"),
+            metadata=body.get("metadata"),
+            change_note=body.get("change_note"),
+            source_machine=body.get("source_machine"),
+        )
+    except ValueError as exc:
+        raise BadParam(str(exc)) from exc
+    status_code = 201 if res.get("status") == "created" else 200
+    return JSONResponse(res, status_code=status_code)
+
+
+async def api_artifact_detail(request: Request) -> JSONResponse:
+    """Fetch artifact metadata, version info, and content (or specific bundled file)."""
+    from nobrainr.services.artifacts import get_artifact
+
+    slug = request.path_params["slug"]
+    qp = request.query_params
+    version = _parse_optional_int(qp.get("version"), "version")
+    selected_file = (qp.get("file") or "").strip() or None
+    include_content = (qp.get("include_content") or "1").lower() not in ("0", "false", "no")
+
+    try:
+        art = await get_artifact(
+            slug,
+            version=version,
+            file=selected_file,
+            include_content=include_content,
+        )
+    except ValueError as exc:
+        raise BadParam(str(exc)) from exc
+    except KeyError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    if art is None:
+        return JSONResponse({"error": f"Artifact {slug!r} not found"}, status_code=404)
+    return JSONResponse(art)
+
+
+async def api_artifact_versions(request: Request) -> JSONResponse:
+    """List immutable version history for an artifact."""
+    from nobrainr.services.artifacts import list_artifact_versions
+
+    slug = request.path_params["slug"]
+    try:
+        versions = await list_artifact_versions(slug)
+    except ValueError as exc:
+        raise BadParam(str(exc)) from exc
+    if versions is None:
+        return JSONResponse({"error": f"Artifact {slug!r} not found"}, status_code=404)
+    return JSONResponse({"slug": slug, "versions": versions})
+
+
+async def api_artifact_raw(request: Request) -> Response:
+    """Serve raw artifact preview with strict HTTP CSP sandbox headers (opaque null origin)."""
+    from nobrainr.services.artifacts import build_raw_headers, get_artifact
+
+    slug = request.path_params["slug"]
+    qp = request.query_params
+    version = _parse_optional_int(qp.get("version"), "version")
+    selected_file = (qp.get("file") or "").strip() or None
+    interactive_requested = (qp.get("interactive") or "0").strip().lower() in ("1", "true", "yes")
+
+    try:
+        art = await get_artifact(
+            slug,
+            version=version,
+            file=selected_file,
+            include_content=True,
+        )
+    except ValueError as exc:
+        raise BadParam(str(exc)) from exc
+    except KeyError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    if art is None:
+        return JSONResponse({"error": f"Artifact {slug!r} not found"}, status_code=404)
+
+    eff_content_type = art["content_type"]
+    if selected_file:
+        low = selected_file.lower()
+        if low.endswith(".html") or low.endswith(".htm"):
+            eff_content_type = "text/html"
+        elif low.endswith(".svg"):
+            eff_content_type = "image/svg+xml"
+        else:
+            eff_content_type = "text/plain"
+
+    media_type, headers = build_raw_headers(
+        eff_content_type,
+        interactive_requested=interactive_requested,
+        sec_fetch_dest=request.headers.get("sec-fetch-dest"),
+    )
+    return Response(
+        content=(art.get("content") or "").encode("utf-8"),
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+api_routes += [
+    Route("/api/artifacts", api_artifacts_list, methods=["GET"]),
+    Route("/api/artifacts", api_artifacts_store, methods=["POST"]),
+    Route("/api/artifacts/{slug}", api_artifact_detail, methods=["GET"]),
+    Route("/api/artifacts/{slug}/versions", api_artifact_versions, methods=["GET"]),
+    Route("/api/artifacts/{slug}/raw", api_artifact_raw, methods=["GET"]),
+]
+
+
 # --- API basics: health, index, uniform errors --------------------------------
 
 

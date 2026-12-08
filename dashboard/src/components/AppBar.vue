@@ -152,6 +152,7 @@ const navLinks = [
   { to: '/lexicon', label: 'Lexicon', icon: 'mdi-alphabetical-variant' },
   { to: '/commonplace', label: 'Commonplace', icon: 'mdi-book-open-page-variant' },
   { to: '/library', label: 'Library', icon: 'mdi-bookshelf' },
+  { to: '/artifacts', label: 'Artifacts', icon: 'mdi-file-code-outline' },
   { to: '/insights', label: 'Insights', icon: 'mdi-lightbulb-on-outline' },
   { to: '/memories', label: 'Memories', icon: 'mdi-brain' },
   { to: '/galaxy', label: 'Galaxy', icon: 'mdi-creation' },

@@ -1049,6 +1049,74 @@ CREATE INDEX IF NOT EXISTS idx_scheduler_runs_task_recent
     ON scheduler_runs (task_name, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scheduler_runs_status
     ON scheduler_runs (status) WHERE status <> 'ok';
+
+-- ──────────────────────────────────────────────
+-- Artifacts store + version history (2026-12-08)
+-- ──────────────────────────────────────────────
+-- Stores versioned HTML/Markdown/SVG/React/Canvas artifacts independently of
+-- external SaaS links (e.g. claude.ai/artifact/...), with optional multi-file
+-- JSONB bundles (Claude Design Canvas *.dc.html + canvas.json) and a linked
+-- metadata-only summary memory for memory_search discoverability.
+CREATE TABLE IF NOT EXISTS artifacts (
+    id            uuid DEFAULT uuidv7() PRIMARY KEY,
+    slug          text NOT NULL UNIQUE,
+    title         text NOT NULL,
+    content_type  text NOT NULL DEFAULT 'text/html',
+    content       text NOT NULL,
+    files         jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    version       integer NOT NULL DEFAULT 1,
+    content_hash  text NOT NULL,
+    summary       text,
+    tags          text[] NOT NULL DEFAULT '{{}}'::text[],
+    source        text NOT NULL DEFAULT 'agy',
+    issue_refs    text[] NOT NULL DEFAULT '{{}}'::text[],
+    metadata      jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    memory_id     uuid REFERENCES memories(id) ON DELETE SET NULL,
+    embedding     vector({settings.embedding_dimensions}),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    id            uuid DEFAULT uuidv7() PRIMARY KEY,
+    artifact_id   uuid NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    version       integer NOT NULL,
+    title         text NOT NULL,
+    content_type  text NOT NULL,
+    content       text NOT NULL,
+    files         jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    content_hash  text NOT NULL,
+    summary       text,
+    tags          text[] NOT NULL DEFAULT '{{}}'::text[],
+    source        text NOT NULL DEFAULT 'agy',
+    issue_refs    text[] NOT NULL DEFAULT '{{}}'::text[],
+    metadata      jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    change_note   text,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (artifact_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_tags
+    ON artifacts USING gin (tags);
+CREATE INDEX IF NOT EXISTS idx_artifacts_issue_refs
+    ON artifacts USING gin (issue_refs);
+CREATE INDEX IF NOT EXISTS idx_artifacts_source
+    ON artifacts (source);
+CREATE INDEX IF NOT EXISTS idx_artifacts_updated_at
+    ON artifacts (updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifacts_embedding_halfvec_hnsw
+    ON artifacts USING hnsw ((embedding::halfvec({settings.embedding_dimensions})) halfvec_cosine_ops)
+    WITH (m = 16, ef_construction = 100)
+    WHERE embedding IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_artifacts_fts
+    ON artifacts USING gin (
+        to_tsvector(
+            'simple',
+            nb_unaccent(slug || ' ' || title || ' ' || COALESCE(summary, ''))
+        )
+    );
+CREATE INDEX IF NOT EXISTS idx_artifact_versions_artifact_ver
+    ON artifact_versions (artifact_id, version DESC);
 """
 
 
