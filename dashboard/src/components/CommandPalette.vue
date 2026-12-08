@@ -182,16 +182,20 @@ interface MemoryHit {
 // nav changes, this list moves with it (or migrate both to a shared
 // constant in a future PR).
 const ROUTES: RouteHit[] = [
-  { to: '/commonplace', label: 'Commonplace' },
-  { to: '/insights',    label: 'Insights' },
-  { to: '/memories',    label: 'Memories' },
-  { to: '/galaxy',      label: 'Galaxy' },
-  { to: '/graph',       label: 'Graph' },
-  { to: '/timeline',    label: 'Timeline' },
-  { to: '/scheduler',   label: 'Scheduler' },
-  { to: '/pulse',       label: 'Pulse' },
-  { to: '/scriptorium', label: 'Scriptorium' },
-  { to: '/threads',     label: 'Threads' },
+  { to: '/lexicon',       label: 'Lexicon' },
+  { to: '/commonplace',   label: 'Commonplace' },
+  { to: '/library',       label: 'Library' },
+  { to: '/artifacts',     label: 'Artifacts' },
+  { to: '/insights',      label: 'Insights' },
+  { to: '/memories',      label: 'Memories' },
+  { to: '/galaxy',        label: 'Galaxy' },
+  { to: '/graph',         label: 'Graph' },
+  { to: '/constellarium', label: 'Constellarium' },
+  { to: '/timeline',      label: 'Timeline' },
+  { to: '/scheduler',     label: 'Scheduler' },
+  { to: '/pulse',         label: 'Pulse' },
+  { to: '/scriptorium',   label: 'Scriptorium' },
+  { to: '/threads',       label: 'Threads' },
 ]
 
 const router = useRouter()

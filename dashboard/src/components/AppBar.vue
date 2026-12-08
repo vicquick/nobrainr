@@ -33,7 +33,7 @@
           :key="link.to"
           :to="link.to"
           class="folio-link"
-          :class="{ active: route.path === link.to }"
+          :class="{ active: isLinkActive(link.to) }"
         >
           {{ link.label }}
         </RouterLink>
@@ -92,7 +92,7 @@
         :to="link.to"
         :prepend-icon="link.icon"
         :title="link.label"
-        :active="route.path === link.to"
+        :active="isLinkActive(link.to)"
         color="primary"
         rounded="lg"
         @click="drawer = false"
@@ -135,10 +135,14 @@ import { useCountUp } from '@/composables/useCountUp'
 import ThemeSwitch from '@/components/ThemeSwitch.vue'
 
 const route = useRoute()
-const { mobile, smAndDown, xlAndUp } = useDisplay()
+const { xlAndUp } = useDisplay()
 const statsStore = useStatsStore()
 const chatStore = useChatStore()
 const drawer = ref(false)
+
+function isLinkActive(to: string): boolean {
+  return route.path === to || route.path.startsWith(`${to}/`)
+}
 
 // Count-up tickers on first paint so the AppBar's vital-signs trio
 // behaves the same as Scheduler's Vitae quire — readers' eyes land
@@ -234,7 +238,7 @@ const navLinks = [
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 28px;
+  gap: 16px;
   min-width: 0;
   padding: 0 6px;
   overflow: hidden;
@@ -269,13 +273,22 @@ const navLinks = [
 .brand-brainr { color: rgba(var(--cp-ink-rgb), 0.94); }
 
 /* Nav links — visible at ≥768px only (desktop+tablet wide). Below that,
-   the drawer (panel-toggle) handles navigation. */
+   the drawer (panel-toggle) handles navigation. Horizontal scroll keeps all
+   13 routes reachable on 768–1440px screens without clipping either edge. */
 .nav-links {
   display: none;
   align-items: center;
   gap: 0;
-  flex-shrink: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.nav-links::-webkit-scrollbar {
+  display: none;
 }
 @media (min-width: 768px) {
   .nav-links { display: flex; }
@@ -284,7 +297,8 @@ const navLinks = [
 .folio-link {
   display: inline-flex;
   align-items: center;
-  padding: 4px 11px;
+  flex-shrink: 0;
+  padding: 4px 9px;
   font-family: var(--cp-font-body);
   font-size: 13px;
   letter-spacing: 0.06em;
