@@ -95,9 +95,9 @@ def test_a_message_search_is_recognised_and_reaches_cold_messages():
     assert not queries.asks_for_messages("debugging", ["docker"])
     assert not queries.asks_for_messages(None, None)
 
-    from nobrainr.mcp import server
+    from nobrainr.services import retrieval
 
-    quelle = inspect.getsource(server.memory_search)
+    quelle = inspect.getsource(retrieval.search_memories_pipeline)
     erkennung = quelle.index("if queries.asks_for_messages(category, tags):")
     assert "include_cold = True" in quelle[erkennung:erkennung + 80]
     assert erkennung < quelle.index("queries.search_memories("), \
@@ -204,9 +204,9 @@ def test_lookup_by_id_has_no_category_or_tier_condition():
 # ── callers: recall and injection exclude, the dashboard does not ──────────
 
 def test_memory_search_excludes_unless_asked():
-    from nobrainr.mcp import server
+    from nobrainr.services import retrieval
 
-    quelle = inspect.getsource(server.memory_search)
+    quelle = inspect.getsource(retrieval.search_memories_pipeline)
     assert "include_agent_comm: bool = False" in quelle
     assert "queries.default_exclude_categories(category, tags)" in quelle
     assert "exclude_categories=_exclude_categories" in quelle
