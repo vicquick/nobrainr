@@ -187,9 +187,9 @@ import { EdgeLineProgram } from 'sigma/rendering'
 import { createNodeBorderProgram } from '@sigma/node-border'
 import FA2Layout from 'graphology-layout-forceatlas2/worker'
 import { inferSettings } from 'graphology-layout-forceatlas2'
-import api from '@/api/client'
+import api from '@/api/transport'
 import { useGraph } from '@/composables/useGraph'
-import { useSSE } from '@/composables/useSSE'
+import { useLiveRefresh } from '@/composables/useSSE'
 import { useChatStore } from '@/stores/chat'
 import GraphSidePanel from '@/components/GraphSidePanel.vue'
 import Dotty from '@/components/Dotty.vue'
@@ -1262,13 +1262,15 @@ watch(viewMode, async (mode) => {
 })
 
 const graphStale = ref(false)
-useSSE((evt) => {
-  // Only entity-graph changes matter here. memory_created fires on every
-  // write (session logs, scheduler jobs) and cried wolf constantly.
-  if (evt.type === 'entities_changed') {
+useLiveRefresh(
+  ['entities_changed'],
+  () => {
+    // Only entity-graph changes matter here. memory_created fires on every
+    // write (session logs, scheduler jobs) and cried wolf constantly.
     graphStale.value = true
-  }
-})
+  },
+  { debounceMs: 1000 }
+)
 
 function waitForLayout(): Promise<void> {
   return new Promise((resolve) => {

@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import api from '@/api/client'
+import api from '@/api/transport'
 import type { Stats } from '@/types'
 
 export const useStatsStore = defineStore('stats', () => {

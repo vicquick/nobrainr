@@ -4,8 +4,8 @@ import vuetify from '@/plugins/vuetify'
 import router from '@/router'
 import App from '@/App.vue'
 import { reveal } from '@/directives/reveal'
-import api from '@/api/client'
-import { watchConnection } from '@/api/connection-watch'
+import { setOutageReporter } from '@/api/transport'
+import { useConnectionStore } from '@/stores/connection'
 import { applyStoredTheme } from '@/composables/useTheme'
 
 import '@mdi/font/css/materialdesignicons.css'
@@ -19,8 +19,9 @@ applyStoredTheme()
 const pinia = createPinia()
 const app = createApp(App).use(vuetify).use(router).use(pinia).directive('reveal', reveal)
 
-// Failed /api calls (axios and fetch) feed the connection banner. Installed
-// before mount, so the very first requests of a view are covered.
-watchConnection(api)
+// Failed /api calls through the unified transport feed the connection banner.
+// Installed before mount so the very first requests of a view are covered.
+const connection = useConnectionStore(pinia)
+setOutageReporter(() => connection.reportFailure())
 
 app.mount('#app')

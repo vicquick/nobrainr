@@ -176,7 +176,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 import Dotty from './Dotty.vue'
 
 interface Run {

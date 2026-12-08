@@ -255,7 +255,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useScheduler } from '@/composables/useScheduler'
-import { useSSE } from '@/composables/useSSE'
+import { useLiveRefresh } from '@/composables/useSSE'
 import FolioSkeleton from '@/components/FolioSkeleton.vue'
 import TaskDetailDrawer from '@/components/TaskDetailDrawer.vue'
 import { useCountUp } from '@/composables/useCountUp'
@@ -310,11 +310,11 @@ function formatCadence(hours: number): string {
   return `${Math.round(hours / 24)} days`
 }
 
-useSSE((evt) => {
-  if (['agent_event', 'feedback_added'].includes(evt.type)) {
-    fetchScheduler({ silent: true })
-  }
-})
+useLiveRefresh(
+  ['agent_event', 'feedback_added'],
+  () => fetchScheduler({ silent: true }),
+  { debounceMs: 800 }
+)
 
 onMounted(() => {
   fetchScheduler()

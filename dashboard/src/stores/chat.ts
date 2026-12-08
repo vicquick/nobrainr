@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
+import { api } from '@/api/transport'
 import type { ChatMessage, ChatSources } from '@/types'
 
 // Sentence boundary: period/exclamation/question followed by space, newline, or end
@@ -79,8 +80,7 @@ export const useChatStore = defineStore('chat', () => {
   async function enqueueTTS(text: string) {
     if (!text.trim() || ttsAborted) return
     try {
-      const baseUrl = import.meta.env.VITE_API_BASE || ''
-      const res = await fetch(`${baseUrl}/api/tts`, {
+      const res = await api.raw('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text }),
@@ -163,14 +163,13 @@ export const useChatStore = defineStore('chat', () => {
     isPlayingQueue = false
     let sentenceBuffer = ''
 
-    const baseUrl = import.meta.env.VITE_API_BASE || ''
     const history = messages.value
       .slice(0, -2)
       .slice(-20)
       .map(m => ({ role: m.role, content: m.content }))
 
     try {
-      const res = await fetch(`${baseUrl}/api/chat`, {
+      const res = await api.raw('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text.trim(), history, ...(images?.length ? { images } : {}) }),

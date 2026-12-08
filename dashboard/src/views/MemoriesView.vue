@@ -179,7 +179,7 @@ import { ref, watch, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMemories } from '@/composables/useMemories'
 import { useStatsStore } from '@/stores/stats'
-import { useSSE } from '@/composables/useSSE'
+import { useLiveRefresh } from '@/composables/useSSE'
 import MemoryCard from '@/components/MemoryCard.vue'
 import MemoryDetail from '@/components/MemoryDetail.vue'
 import Dotty from '@/components/Dotty.vue'
@@ -333,13 +333,15 @@ watch([categoryFilter, machineFilter, qualityFilter, tagsFilter], () => {
   syncToUrl()
 }, { deep: true })
 
-useSSE((evt) => {
-  if (['memory_created', 'memory_updated', 'memory_deleted'].includes(evt.type)) {
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted'],
+  () => {
     fetchMemories(buildParams())
     fetchCategories()
     fetchMachines()
-  }
-})
+  },
+  { debounceMs: 800 }
+)
 
 onMounted(async () => {
   await statsStore.fetchStats()

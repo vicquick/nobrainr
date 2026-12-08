@@ -90,6 +90,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import Dotty from '@/components/Dotty.vue'
+import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { staggerStyle } from '@/composables/useStaggerIndex'
 
@@ -111,12 +112,13 @@ const loading = ref(false)
 async function search(silent = false) {
   if (!silent) loading.value = true
   try {
-    const params = new URLSearchParams()
-    if (query.value) params.set('q', query.value)
-    if (sourceFilter.value) params.set('source_type', sourceFilter.value)
-    params.set('limit', '50')
-    const r = await fetch(`/api/conversations?${params.toString()}`)
-    if (r.ok) threads.value = await r.json()
+    threads.value = await api.getJson<Thread[]>('/api/conversations', {
+      params: {
+        q: query.value || undefined,
+        source_type: sourceFilter.value || undefined,
+        limit: 50,
+      },
+    })
   } finally {
     if (!silent) loading.value = false
   }

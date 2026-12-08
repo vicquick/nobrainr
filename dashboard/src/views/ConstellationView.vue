@@ -141,7 +141,7 @@ import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from 'd3-zo
 import { drag } from 'd3-drag'
 import 'd3-transition'
 import { Group as TweenGroup, Tween } from '@tweenjs/tween.js'
-import api from '@/api/client'
+import api from '@/api/transport'
 
 interface LiveGraph {
   names: string[]

@@ -375,7 +375,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import api from '@/api/client'
+import api from '@/api/transport'
 import { useStatsStore } from '@/stores/stats'
 import type { Stats } from '@/types'
 import Dotty from '@/components/Dotty.vue'

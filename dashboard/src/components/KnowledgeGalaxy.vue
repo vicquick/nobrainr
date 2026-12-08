@@ -108,7 +108,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, shallowRef, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import api from '@/api/client'
+import api from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import Dotty from '@/components/Dotty.vue'
 

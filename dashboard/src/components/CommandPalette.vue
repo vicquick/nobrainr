@@ -166,7 +166,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Motion, AnimatePresence } from 'motion-v'
-import api from '@/api/client'
+import api from '@/api/transport'
 import Dotty from './Dotty.vue'
 import { highlightMatches } from '@/composables/useHighlight'
 

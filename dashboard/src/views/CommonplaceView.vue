@@ -312,6 +312,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import WhatsNew from '@/components/WhatsNew.vue'
+import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 
 interface Chapter {
@@ -397,10 +398,9 @@ function formatDate(iso: string | null): string {
 async function fetchChapters(q = '', silent = false) {
   if (!silent) loadingChapters.value = true
   try {
-    const params = new URLSearchParams({ limit: '200' })
-    if (q) params.set('q', q)
-    const res = await fetch(`/api/commonplace?${params}`)
-    if (res.ok) chapters.value = await res.json()
+    chapters.value = await api.getJson<Chapter[]>('/api/commonplace', {
+      params: { limit: 200, q: q || undefined },
+    })
   } finally {
     if (!silent) loadingChapters.value = false
   }
@@ -421,8 +421,9 @@ async function selectChapter(ch: Chapter) {
 
   loadingEntries.value = true
   try {
-    const res = await fetch(`/api/commonplace/${ch.community_id}/memories?limit=150`)
-    entries.value = await res.json()
+    entries.value = await api.getJson<Entry[]>(`/api/commonplace/${ch.community_id}/memories`, {
+      params: { limit: 150 },
+    })
   } finally {
     loadingEntries.value = false
   }
@@ -436,8 +437,7 @@ async function selectEntry(entry: Entry) {
   showAllMessages.value = false
   loadingDetail.value = true
   try {
-    const res = await fetch(`/api/memories/${entry.id}`)
-    const data = await res.json()
+    const data = await api.getJson<{ memory: any; entities?: any[] }>(`/api/memories/${entry.id}`)
     detailMemory.value = data.memory
     detailEntities.value = data.entities || []
   } finally {
@@ -464,9 +464,7 @@ async function loadOrigin() {
   originLoading.value = true
   originError.value = ''
   try {
-    const res = await fetch(`/api/memories/${detailMemory.value.id}/origin`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    origin.value = await res.json()
+    origin.value = await api.getJson(`/api/memories/${detailMemory.value.id}/origin`)
     if (origin.value?.origin_kind === 'conversation') {
       await nextTick()
       const el = threadEl.value?.querySelector('[data-msg-idx]') as HTMLElement | null
@@ -488,9 +486,9 @@ async function runSearch(q: string) {
   searchError.value = ''
   loadingChapters.value = true
   try {
-    const res = await fetch(`/api/commonplace/search?q=${encodeURIComponent(q)}&limit=80`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
+    const data = await api.getJson<{ hits?: Entry[]; chapters?: Chapter[] }>('/api/commonplace/search', {
+      params: { q, limit: 80 },
+    })
     searchMode.value = true
     searchHits.value = data.hits || []
     chapters.value = data.chapters || []
@@ -534,8 +532,10 @@ useLiveRefresh(
     if (searchMode.value) return
     await fetchChapters('', true)
     if (selectedChapter.value) {
-      const res = await fetch(`/api/commonplace/${selectedChapter.value.community_id}/memories?limit=150`)
-      if (res.ok) entries.value = await res.json()
+      entries.value = await api.getJson<Entry[]>(
+        `/api/commonplace/${selectedChapter.value.community_id}/memories`,
+        { params: { limit: 150 } }
+      )
     }
   },
   { debounceMs: 2500 }

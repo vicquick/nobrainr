@@ -186,6 +186,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
 import Dotty from '@/components/Dotty.vue'
+import { api } from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { staggerStyle } from '@/composables/useStaggerIndex'
 
@@ -215,20 +216,21 @@ const sourceEntity = ref<string | null>(null)
 async function loadInsights(silent = false) {
   if (!silent) loading.value = true
   try {
-    const r = await fetch(
-      `/api/insights?since=${since.value}&min_confidence=${minConfidence.value}&limit=50`,
-    )
-    if (r.ok) insights.value = await r.json()
+    insights.value = await api.getJson<Insight[]>('/api/insights', {
+      params: { since: since.value, min_confidence: minConfidence.value, limit: 50 },
+    })
   } finally {
     if (!silent) loading.value = false
   }
 }
 
 async function loadTodayInsight() {
-  const r = await fetch('/api/insights/today')
-  if (!r.ok) return
-  const d = await r.json()
-  todayInsight.value = d.insight
+  try {
+    const d = await api.getJson<{ insight: Insight | null }>('/api/insights/today')
+    todayInsight.value = d.insight
+  } catch {
+    // ignore transient failures
+  }
 }
 
 async function openInsight(ins: any) {
@@ -238,24 +240,16 @@ async function openInsight(ins: any) {
   sourceEntity.value = null
   loadingRelated.value = true
   try {
-    const detailR = await fetch(`/api/memories/${ins.id}`)
-    if (detailR.ok) {
-      const detail = await detailR.json()
-      selected.value = { ...ins, ...detail.memory }
-      sourceEntity.value = detail.memory?.metadata?.source_entity || null
-    }
-    fetch(`/api/memories/${ins.id}/click`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
-    }).catch(() => {})
+    const detail = await api.getJson<{ memory?: any }>(`/api/memories/${ins.id}`)
+    selected.value = { ...ins, ...detail.memory }
+    sourceEntity.value = detail.memory?.metadata?.source_entity || null
+    api.postJson(`/api/memories/${ins.id}/click`, {}, { reportOutage: false }).catch(() => {})
     const text = (ins.summary || ins.content || '').slice(0, 400)
     if (text) {
-      const r = await fetch(`/api/memories?q=${encodeURIComponent(text)}&limit=6`)
-      if (r.ok) {
-        const arr = await r.json()
-        related.value = arr.filter((m: any) => m.id !== ins.id).slice(0, 5)
-      }
+      const arr = await api.getJson<any[]>('/api/memories', { params: { q: text, limit: 6 } })
+      related.value = arr.filter((m: any) => m.id !== ins.id).slice(0, 5)
     }
-  } catch (e) {
+  } catch {
     // ignore
   } finally {
     loadingRelated.value = false
@@ -268,22 +262,14 @@ async function openMemory(m: any) {
   sourceEntity.value = null
   loadingRelated.value = true
   try {
-    const detailR = await fetch(`/api/memories/${m.id}`)
-    if (detailR.ok) {
-      const detail = await detailR.json()
-      selected.value = { ...m, ...detail.memory }
-      sourceEntity.value = detail.memory?.metadata?.source_entity || null
-    }
-    fetch(`/api/memories/${m.id}/click`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
-    }).catch(() => {})
+    const detail = await api.getJson<{ memory?: any }>(`/api/memories/${m.id}`)
+    selected.value = { ...m, ...detail.memory }
+    sourceEntity.value = detail.memory?.metadata?.source_entity || null
+    api.postJson(`/api/memories/${m.id}/click`, {}, { reportOutage: false }).catch(() => {})
     const text = (m.summary || m.content || '').slice(0, 400)
     if (text) {
-      const r = await fetch(`/api/memories?q=${encodeURIComponent(text)}&limit=6`)
-      if (r.ok) {
-        const arr = await r.json()
-        related.value = arr.filter((x: any) => x.id !== m.id).slice(0, 5)
-      }
+      const arr = await api.getJson<any[]>('/api/memories', { params: { q: text, limit: 6 } })
+      related.value = arr.filter((x: any) => x.id !== m.id).slice(0, 5)
     }
   } finally {
     loadingRelated.value = false

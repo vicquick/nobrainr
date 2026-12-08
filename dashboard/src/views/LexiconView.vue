@@ -159,7 +159,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import api from '@/api/client'
+import api from '@/api/transport'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { layout3d } from '@/composables/useForce3d'
 import { useTheme } from '@/composables/useTheme'
