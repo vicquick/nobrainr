@@ -4,7 +4,9 @@
     :class="{
       'mobile-detail-open': isMobile && !!selectedSlug,
       'is-fullscreen': fullscreen,
+      'is-resizing': resizing,
     }"
+    :style="!isMobile && !fullscreen ? { '--sidebar-w': `${sidebarWidth}px` } : undefined"
   >
     <aside class="artifacts-sidebar" aria-label="Artifacts list">
       <div class="sidebar-header">
@@ -72,6 +74,27 @@
         </li>
       </ul>
     </aside>
+
+    <div
+      v-if="!isMobile && !fullscreen"
+      class="resize-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize artifacts list and preview"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="MIN_SIDEBAR_WIDTH"
+      :aria-valuemax="maxSidebarWidth"
+      tabindex="0"
+      title="Drag to resize · Double-click to reset"
+      @pointerdown="onResizeStart"
+      @pointermove="onResizeMove"
+      @pointerup="onResizeEnd"
+      @pointercancel="onResizeEnd"
+      @dblclick="resetSidebarWidth"
+      @keydown="onResizeKeyDown"
+    >
+      <span class="resize-grip" aria-hidden="true" />
+    </div>
 
     <section class="artifacts-main" aria-label="Artifact preview">
       <div v-if="!selectedSlug" class="empty-stage">
@@ -166,6 +189,22 @@
               </label>
 
               <button
+                v-if="viewMode === 'preview'"
+                type="button"
+                class="pill"
+                :class="{ active: darkPreview }"
+                :aria-pressed="darkPreview"
+                :title="
+                  darkPreview
+                    ? 'Switch preview back to original light mode'
+                    : 'Dark preview filter for light-mode artifacts (keeps sandbox isolated)'
+                "
+                @click="toggleDarkPreview"
+              >
+                {{ darkPreview ? '☀ Light' : '☾ Dark' }}
+              </button>
+
+              <button
                 type="button"
                 class="pill"
                 :class="{ active: fullscreen }"
@@ -220,7 +259,7 @@
           </button>
         </div>
 
-        <div v-if="viewMode === 'preview'" class="preview-wrap">
+        <div v-if="viewMode === 'preview'" class="preview-wrap" :class="{ 'dark-preview': darkPreview }">
           <div v-if="loadingDetail" class="preview-loading">Loading…</div>
           <iframe
             v-if="readyForIframe"
@@ -309,8 +348,115 @@ const fullscreen = ref(false)
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= 900 : false)
 const showMeta = ref(typeof window !== 'undefined' ? window.innerWidth > 900 : true)
 
+const DARK_PREVIEW_KEY = 'nobrainr.artifacts.darkPreview'
+const SIDEBAR_WIDTH_KEY = 'nobrainr.artifacts.sidebarWidth'
+const DEFAULT_SIDEBAR_WIDTH = 320
+const MIN_SIDEBAR_WIDTH = 220
+
+function readStoredBool(key: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+function readStoredWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_WIDTH) return Math.round(raw)
+  } catch {
+    // ignore storage failures
+  }
+  return DEFAULT_SIDEBAR_WIDTH
+}
+
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const maxSidebarWidth = computed(() =>
+  Math.max(MIN_SIDEBAR_WIDTH, Math.min(720, Math.floor(viewportWidth.value * 0.55)))
+)
+function clampSidebarWidth(w: number): number {
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxSidebarWidth.value, Math.round(w)))
+}
+
+const darkPreview = ref(readStoredBool(DARK_PREVIEW_KEY))
+const sidebarWidth = ref(clampSidebarWidth(readStoredWidth()))
+const resizing = ref(false)
+
 let searchTimer: number | undefined
 let mobileMql: MediaQueryList | null = null
+let dragStartX = 0
+let dragStartWidth = DEFAULT_SIDEBAR_WIDTH
+
+function toggleDarkPreview() {
+  darkPreview.value = !darkPreview.value
+  try {
+    localStorage.setItem(DARK_PREVIEW_KEY, darkPreview.value ? '1' : '0')
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function saveSidebarWidth(w: number) {
+  try {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(w))
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function onResizeStart(e: PointerEvent) {
+  if (e.button !== 0 || isMobile.value || fullscreen.value) return
+  resizing.value = true
+  dragStartX = e.clientX
+  dragStartWidth = sidebarWidth.value
+  try {
+    ;(e.currentTarget as HTMLElement | null)?.setPointerCapture(e.pointerId)
+  } catch {
+    // ignore if capture unsupported
+  }
+}
+
+function onResizeMove(e: PointerEvent) {
+  if (!resizing.value) return
+  sidebarWidth.value = clampSidebarWidth(dragStartWidth + (e.clientX - dragStartX))
+}
+
+function onResizeEnd(e: PointerEvent) {
+  if (!resizing.value) return
+  resizing.value = false
+  try {
+    ;(e.currentTarget as HTMLElement | null)?.releasePointerCapture(e.pointerId)
+  } catch {
+    // ignore if capture already released
+  }
+  saveSidebarWidth(sidebarWidth.value)
+}
+
+function resetSidebarWidth() {
+  sidebarWidth.value = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
+  saveSidebarWidth(sidebarWidth.value)
+}
+
+function onResizeKeyDown(e: KeyboardEvent) {
+  let next: number | null = null
+  if (e.key === 'ArrowLeft') next = clampSidebarWidth(sidebarWidth.value - 24)
+  else if (e.key === 'ArrowRight') next = clampSidebarWidth(sidebarWidth.value + 24)
+  else if (e.key === 'Home') next = MIN_SIDEBAR_WIDTH
+  else if (e.key === 'End') next = maxSidebarWidth.value
+  if (next != null) {
+    e.preventDefault()
+    sidebarWidth.value = next
+    saveSidebarWidth(next)
+  }
+}
+
+function onWindowResize() {
+  viewportWidth.value = window.innerWidth
+  sidebarWidth.value = clampSidebarWidth(sidebarWidth.value)
+}
 
 function onMobileChange(e: MediaQueryListEvent) {
   isMobile.value = e.matches
@@ -527,6 +673,7 @@ watch(
       selectedSlug.value = null
       detail.value = null
       fullscreen.value = false
+      interactiveMode.value = false
     }
   }
 )
@@ -538,6 +685,7 @@ onMounted(async () => {
     showMeta.value = !mobileMql.matches
     mobileMql.addEventListener('change', onMobileChange)
     window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onWindowResize)
   }
   const paramSlug = typeof route.params.slug === 'string' ? route.params.slug : null
   if (paramSlug) {
@@ -553,13 +701,14 @@ onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
   mobileMql?.removeEventListener('change', onMobileChange)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('resize', onWindowResize)
 })
 </script>
 
 <style scoped>
 .artifacts-page {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w, 320px) 6px minmax(0, 1fr);
   height: calc(100vh - var(--v-layout-top, 56px));
   height: calc(100dvh - var(--v-layout-top, 56px));
   background: var(--cp-paper-deep);
@@ -568,13 +717,68 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+.artifacts-page.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.artifacts-page.is-resizing .artifact-iframe {
+  pointer-events: none;
+}
+
 .artifacts-sidebar {
-  border-right: 1px solid var(--cp-rule);
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--cp-paper);
+}
+
+.resize-handle {
+  position: relative;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+}
+
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--cp-rule);
+  transition: background var(--cp-dur-hover, 180ms) var(--cp-ease), width var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.resize-grip {
+  position: relative;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.resize-handle:hover::before,
+.resize-handle:focus-visible::before,
+.artifacts-page.is-resizing .resize-handle::before {
+  width: 2px;
+  background: var(--cp-ink-solid);
+}
+
+.resize-handle:hover .resize-grip,
+.resize-handle:focus-visible .resize-grip,
+.artifacts-page.is-resizing .resize-grip {
+  background: var(--cp-ink-solid);
 }
 
 .sidebar-header {
@@ -967,6 +1171,15 @@ onBeforeUnmount(() => {
   position: relative;
   background: #ffffff;
   overflow: hidden;
+  transition: background var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.preview-wrap.dark-preview {
+  background: #141413;
+}
+
+.preview-wrap.dark-preview .artifact-iframe {
+  filter: invert(0.92) hue-rotate(180deg) contrast(0.96);
 }
 
 .preview-loading {
