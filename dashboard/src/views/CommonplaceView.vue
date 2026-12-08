@@ -312,6 +312,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import WhatsNew from '@/components/WhatsNew.vue'
+import { useLiveRefresh } from '@/composables/useSSE'
 
 interface Chapter {
   community_id: number
@@ -393,15 +394,15 @@ function formatDate(iso: string | null): string {
   return new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-async function fetchChapters(q = '') {
-  loadingChapters.value = true
+async function fetchChapters(q = '', silent = false) {
+  if (!silent) loadingChapters.value = true
   try {
     const params = new URLSearchParams({ limit: '200' })
     if (q) params.set('q', q)
     const res = await fetch(`/api/commonplace?${params}`)
-    chapters.value = await res.json()
+    if (res.ok) chapters.value = await res.json()
   } finally {
-    loadingChapters.value = false
+    if (!silent) loadingChapters.value = false
   }
 }
 
@@ -526,6 +527,19 @@ watch(searchQuery, (q) => {
   }
   searchTimer = setTimeout(() => runSearch(trimmed), 400)
 })
+
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted', 'entities_changed'],
+  async () => {
+    if (searchMode.value) return
+    await fetchChapters('', true)
+    if (selectedChapter.value) {
+      const res = await fetch(`/api/commonplace/${selectedChapter.value.community_id}/memories?limit=150`)
+      if (res.ok) entries.value = await res.json()
+    }
+  },
+  { debounceMs: 2500 }
+)
 
 onMounted(() => fetchChapters())
 </script>

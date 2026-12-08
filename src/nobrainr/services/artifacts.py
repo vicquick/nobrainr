@@ -31,6 +31,7 @@ from typing import Any
 from nobrainr.db import queries
 from nobrainr.db.pool import get_pool
 from nobrainr.embeddings.ollama import embed_text
+from nobrainr.events import publish
 from nobrainr.utils.tags import canonicalize_tags
 
 logger = logging.getLogger("nobrainr")
@@ -548,6 +549,7 @@ async def store_artifact(
 
     res = _format_artifact_row(dict(row), include_content=False)
     res["status"] = status
+    publish("artifact_stored", {"slug": slug, "version": next_version, "status": status})
     return res
 
 

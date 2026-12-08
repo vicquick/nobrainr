@@ -186,6 +186,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
 import Dotty from '@/components/Dotty.vue'
+import { useLiveRefresh } from '@/composables/useSSE'
 import { staggerStyle } from '@/composables/useStaggerIndex'
 
 interface Insight {
@@ -211,20 +212,21 @@ const related = ref<any[]>([])
 const loadingRelated = ref(false)
 const sourceEntity = ref<string | null>(null)
 
-async function loadInsights() {
-  loading.value = true
+async function loadInsights(silent = false) {
+  if (!silent) loading.value = true
   try {
     const r = await fetch(
       `/api/insights?since=${since.value}&min_confidence=${minConfidence.value}&limit=50`,
     )
-    insights.value = await r.json()
+    if (r.ok) insights.value = await r.json()
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
 async function loadTodayInsight() {
   const r = await fetch('/api/insights/today')
+  if (!r.ok) return
   const d = await r.json()
   todayInsight.value = d.insight
 }
@@ -313,9 +315,16 @@ function toRoman(n: number): string {
   return out
 }
 
-watch([since, minConfidence], loadInsights)
+watch([since, minConfidence], () => loadInsights(false))
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted', 'agent_event'],
+  async () => {
+    await Promise.all([loadInsights(true), loadTodayInsight()])
+  },
+  { debounceMs: 2500 }
+)
 onMounted(() => {
-  loadInsights()
+  loadInsights(false)
   loadTodayInsight()
 })
 </script>

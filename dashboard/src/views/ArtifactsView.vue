@@ -152,16 +152,27 @@
                 Info
               </button>
 
+              <span v-if="liveNotice" class="live-notice">{{ liveNotice }}</span>
+
               <label v-if="versions.length > 0" class="ver-select-label">
                 <span class="sr-only">Version</span>
-                <select v-model.number="selectedVersion" class="folio-select" @change="loadSelectedDetail">
+                <select v-model.number="selectedVersion" class="folio-select" @change="onVersionChange">
                   <option v-for="v in versions" :key="v.version" :value="v.version">
-                    v{{ v.version }} · {{ formatDate(v.created_at) }}
+                    v{{ v.version }}{{ v.version === latestVersion ? ' (latest)' : '' }} · {{ formatDate(v.created_at) }}
                   </option>
                 </select>
               </label>
 
               <div class="mode-tabs" role="group" aria-label="View mode">
+                <button
+                  v-if="hasCanvas"
+                  type="button"
+                  class="pill"
+                  :class="{ active: viewMode === 'canvas' }"
+                  @click="switchViewMode('canvas')"
+                >
+                  Canvas
+                </button>
                 <button
                   type="button"
                   class="pill"
@@ -181,7 +192,7 @@
               </div>
 
               <label
-                v-if="viewMode === 'preview' && isActiveHtml"
+                v-if="(viewMode === 'preview' && isActiveHtml) || viewMode === 'canvas'"
                 class="interactive-toggle"
                 title="Runs inline scripts inside an opaque null-origin sandbox (no cookies, no parent DOM, no network)."
               >
@@ -190,7 +201,22 @@
               </label>
 
               <button
-                v-if="viewMode === 'preview'"
+                v-if="viewMode === 'preview' && activeBoardMeta && !isMobile"
+                type="button"
+                class="pill"
+                :class="{ active: framePreview }"
+                :title="
+                  framePreview
+                    ? 'Stretch preview to full pane width'
+                    : `Frame preview at board size (${activeBoardMeta.w}×${activeBoardMeta.h})`
+                "
+                @click="framePreview = !framePreview"
+              >
+                {{ framePreview ? `${activeBoardMeta.w}×${activeBoardMeta.h}` : 'Fill' }}
+              </button>
+
+              <button
+                v-if="viewMode === 'preview' || viewMode === 'canvas'"
                 type="button"
                 class="pill"
                 :class="{ active: darkPreview }"
@@ -245,25 +271,83 @@
           </div>
         </header>
 
-        <div v-if="detail.available_files.length > 0" class="board-tabs" role="tablist" aria-label="Artifact boards">
+        <div
+          v-if="designCanvas && designCanvas.pages.length > 0"
+          class="page-tabs"
+          role="tablist"
+          aria-label="Canvas pages"
+        >
           <button
-            v-for="fname in detail.available_files"
-            :key="fname"
+            v-for="pg in designCanvas.pages"
+            :key="pg.id"
             type="button"
             role="tab"
-            :aria-selected="selectedFile === fname"
-            class="board-tab"
-            :class="{ active: selectedFile === fname }"
-            @click="selectBoard(fname)"
+            :aria-selected="activePageId === pg.id"
+            class="page-tab"
+            :class="{ active: activePageId === pg.id }"
+            @click="selectPage(pg.id)"
           >
-            {{ fname }}
+            {{ pg.name }}
           </button>
         </div>
 
-        <div v-if="viewMode === 'preview'" class="preview-wrap" :class="{ 'dark-preview': darkPreview }">
+        <div v-if="displayedFiles.length > 0" class="board-tabs" role="tablist" aria-label="Artifact boards">
+          <button
+            v-for="fname in displayedFiles"
+            :key="fname"
+            type="button"
+            role="tab"
+            :aria-selected="viewMode !== 'canvas' && selectedFile === fname"
+            class="board-tab"
+            :class="{ active: viewMode !== 'canvas' && selectedFile === fname }"
+            :title="fname"
+            @click="selectBoard(fname)"
+          >
+            <span class="board-tab-label">{{ boardLabel(fname) }}</span>
+            <span v-if="boardDims(fname)" class="board-tab-dims">{{ boardDims(fname) }}</span>
+          </button>
+        </div>
+
+        <ArtifactCanvas
+          v-if="viewMode === 'canvas' && designCanvas && detail"
+          :slug="detail.slug"
+          :version="selectedVersion"
+          :canvas="designCanvas"
+          :active-page-id="activePageId"
+          :interactive-mode="interactiveMode"
+          :dark-preview="darkPreview"
+          @open-board="openBoardFromCanvas"
+        />
+
+        <div
+          v-else-if="viewMode === 'preview'"
+          class="preview-wrap"
+          :class="{
+            'dark-preview': darkPreview,
+            'is-framed': framePreview && !!activeBoardMeta && !isMobile,
+          }"
+        >
           <div v-if="loadingDetail" class="preview-loading">Loading…</div>
+          <div
+            v-if="framePreview && activeBoardMeta && !isMobile"
+            class="preview-frame-shell"
+            :style="{
+              width: `${activeBoardMeta.w}px`,
+              height: `${activeBoardMeta.h}px`,
+            }"
+          >
+            <iframe
+              v-if="readyForIframe"
+              :key="iframeKey"
+              class="artifact-iframe"
+              :src="rawPreviewUrl"
+              :sandbox="iframeSandbox"
+              referrerpolicy="no-referrer"
+              :title="detail.title"
+            />
+          </div>
           <iframe
-            v-if="readyForIframe"
+            v-else-if="readyForIframe"
             :key="iframeKey"
             class="artifact-iframe"
             :src="rawPreviewUrl"
@@ -282,6 +366,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ArtifactCanvas from '@/components/ArtifactCanvas.vue'
+import { useLiveRefresh } from '@/composables/useSSE'
+import { parseDesignCanvas, type DesignCanvas, type DesignCanvasBoard } from '@/utils/designCanvas'
 
 interface ArtifactSummary {
   id: string
@@ -343,9 +430,14 @@ const versions = ref<ArtifactVersion[]>([])
 const loadingDetail = ref(false)
 const detailError = ref<string | null>(null)
 
-const viewMode = ref<'preview' | 'source'>('preview')
+const viewMode = ref<'canvas' | 'preview' | 'source'>('preview')
 const interactiveMode = ref(true)
 const fullscreen = ref(false)
+const framePreview = ref(false)
+const designCanvas = ref<DesignCanvas | null>(null)
+const activePageId = ref<string | null>(null)
+const liveNotice = ref<string | null>(null)
+let liveNoticeTimer: number | undefined
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= 900 : false)
 const showMeta = ref(typeof window !== 'undefined' ? window.innerWidth > 900 : true)
 
@@ -537,9 +629,92 @@ const rawOpenUrl = computed(() => buildRawUrl(false))
 
 const iframeKey = computed(() => `${rawPreviewUrl.value}|${iframeSandbox.value}`)
 
-async function loadList() {
-  loadingList.value = true
-  listError.value = null
+const hasCanvas = computed(() => !!designCanvas.value && Object.keys(designCanvas.value.boards).length > 0)
+
+const latestVersion = computed<number | null>(() => {
+  if (versions.value.length > 0) {
+    return Math.max(...versions.value.map((v) => v.version))
+  }
+  return detail.value?.latest_version ?? detail.value?.version ?? null
+})
+
+const displayedFiles = computed<string[]>(() => {
+  if (!detail.value) return []
+  const avail = detail.value.available_files
+  const canvas = designCanvas.value
+  if (!canvas) {
+    return viewMode.value === 'source' ? avail : avail.filter((f) => f !== 'canvas.json')
+  }
+  const availSet = new Set(avail)
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  for (const key of canvas.order) {
+    if (availSet.has(key) && !seen.has(key)) {
+      ordered.push(key)
+      seen.add(key)
+    }
+  }
+  for (const key of avail) {
+    if (key === 'canvas.json' || seen.has(key)) continue
+    ordered.push(key)
+    seen.add(key)
+  }
+  const hasPages = canvas.pages.length > 0
+  const pageId = activePageId.value
+  const filtered = ordered.filter((f) => {
+    if (!hasPages || !pageId) return true
+    const meta = canvas.boards[f]
+    return !meta?.page || meta.page === pageId
+  })
+  if (viewMode.value === 'source' && availSet.has('canvas.json')) {
+    filtered.push('canvas.json')
+  }
+  return filtered
+})
+
+const activeBoardMeta = computed<DesignCanvasBoard | null>(() => {
+  if (!designCanvas.value || !selectedFile.value) return null
+  return designCanvas.value.boards[selectedFile.value] ?? null
+})
+
+function boardLabel(fname: string): string {
+  const title = designCanvas.value?.boards[fname]?.title
+  return title || fname
+}
+
+function boardDims(fname: string): string {
+  const b = designCanvas.value?.boards[fname]
+  return b ? `${b.w}×${b.h}` : ''
+}
+
+function flashLiveNotice(msg: string) {
+  liveNotice.value = msg
+  window.clearTimeout(liveNoticeTimer)
+  liveNoticeTimer = window.setTimeout(() => {
+    liveNotice.value = null
+  }, 4000)
+}
+
+async function loadCanvasJson(slug: string, version: number | null): Promise<DesignCanvas | null> {
+  try {
+    const params = new URLSearchParams()
+    if (version != null) params.set('version', String(version))
+    params.set('file', 'canvas.json')
+    const r = await fetch(`/api/artifacts/${encodeURIComponent(slug)}?${params.toString()}`)
+    if (!r.ok) return null
+    const data: ArtifactDetail = await r.json()
+    if (typeof data.content !== 'string') return null
+    return parseDesignCanvas(data.content)
+  } catch {
+    return null
+  }
+}
+
+async function loadList(silent = false) {
+  if (!silent) {
+    loadingList.value = true
+    listError.value = null
+  }
   try {
     const params = new URLSearchParams()
     if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim())
@@ -550,13 +725,17 @@ async function loadList() {
     const data = await r.json()
     artifacts.value = data.artifacts ?? []
     // Desktop split-pane auto-opens the first item; mobile stays on the list until tapped.
-    if (!isMobile.value && !selectedSlug.value && artifacts.value.length > 0) {
+    if (!silent && !isMobile.value && !selectedSlug.value && artifacts.value.length > 0) {
       await selectArtifact(artifacts.value[0].slug, false)
     }
   } catch (err) {
-    listError.value = err instanceof Error ? err.message : String(err)
+    if (!silent) {
+      listError.value = err instanceof Error ? err.message : String(err)
+    }
   } finally {
-    loadingList.value = false
+    if (!silent) {
+      loadingList.value = false
+    }
   }
 }
 
@@ -571,8 +750,9 @@ async function loadVersions(slug: string) {
   }
 }
 
-async function loadSelectedDetail() {
+async function loadSelectedDetail(autoPickView = false) {
   if (!selectedSlug.value) return
+  const slug = selectedSlug.value
   loadingDetail.value = true
   detailError.value = null
   try {
@@ -581,28 +761,74 @@ async function loadSelectedDetail() {
     if (selectedFile.value) params.set('file', selectedFile.value)
     const qs = params.toString()
     const r = await fetch(
-      `/api/artifacts/${encodeURIComponent(selectedSlug.value)}${qs ? '?' + qs : ''}`
+      `/api/artifacts/${encodeURIComponent(slug)}${qs ? '?' + qs : ''}`
     )
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     let data: ArtifactDetail = await r.json()
+    if (selectedSlug.value !== slug) return
     if (selectedVersion.value == null) {
       selectedVersion.value = data.version
     }
-    if (!selectedFile.value && data.available_files.length > 0) {
+
+    // Load canvas.json layout when bundled
+    let parsedCanvas: DesignCanvas | null = null
+    if (data.available_files.includes('canvas.json')) {
+      parsedCanvas = await loadCanvasJson(slug, selectedVersion.value)
+      if (selectedSlug.value !== slug) return
+    }
+    designCanvas.value = parsedCanvas
+
+    if (parsedCanvas && parsedCanvas.pages.length > 0) {
+      const validIds = new Set(parsedCanvas.pages.map((p) => p.id))
+      if (!activePageId.value || !validIds.has(activePageId.value)) {
+        const launchPage = parsedCanvas.launch?.page
+        activePageId.value =
+          launchPage && validIds.has(launchPage) ? launchPage : parsedCanvas.pages[0].id
+      }
+    } else {
+      activePageId.value = null
+    }
+
+    if (autoPickView) {
+      if (parsedCanvas && !isMobile.value && parsedCanvas.launch?.view === 'canvas') {
+        viewMode.value = 'canvas'
+      } else if (viewMode.value === 'canvas' && !parsedCanvas) {
+        viewMode.value = 'preview'
+      }
+    } else if (viewMode.value === 'canvas' && !parsedCanvas) {
+      viewMode.value = 'preview'
+    }
+
+    if (
+      (!selectedFile.value || !data.available_files.includes(selectedFile.value)) &&
+      data.available_files.length > 0
+    ) {
       const boards = htmlBoards(data.available_files)
-      const picked = boards[0] ?? data.available_files[0]
+      let picked: string | undefined
+      if (parsedCanvas) {
+        const pageId = activePageId.value
+        const inPage = parsedCanvas.order.filter((f) => {
+          if (!boards.includes(f)) return false
+          const meta = parsedCanvas.boards[f]
+          return !pageId || !meta?.page || meta.page === pageId
+        })
+        picked = inPage[0]
+      }
+      picked = picked ?? boards[0] ?? data.available_files.find((f) => f !== 'canvas.json') ?? data.available_files[0]
       selectedFile.value = picked
       if (viewMode.value === 'source') {
         const sp = new URLSearchParams()
         if (selectedVersion.value != null) sp.set('version', String(selectedVersion.value))
         sp.set('file', picked)
         const r2 = await fetch(
-          `/api/artifacts/${encodeURIComponent(selectedSlug.value)}?${sp.toString()}`
+          `/api/artifacts/${encodeURIComponent(slug)}?${sp.toString()}`
         )
         if (r2.ok) data = await r2.json()
       }
     }
     detail.value = data
+    const bMeta = selectedFile.value ? parsedCanvas?.boards[selectedFile.value] : undefined
+    framePreview.value = !!bMeta && bMeta.w <= 900
   } catch (err) {
     detailError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -610,18 +836,25 @@ async function loadSelectedDetail() {
   }
 }
 
+async function onVersionChange() {
+  selectedFile.value = null
+  await loadSelectedDetail(false)
+}
+
 async function selectArtifact(slug: string, pushRoute = true) {
   selectedSlug.value = slug
   selectedVersion.value = null
   selectedFile.value = null
   detail.value = null
+  designCanvas.value = null
+  activePageId.value = null
   if (isMobile.value) {
     showMeta.value = false
   }
   if (pushRoute && route.params.slug !== slug) {
     router.push({ name: 'artifact-detail', params: { slug } })
   }
-  await Promise.all([loadVersions(slug), loadSelectedDetail()])
+  await Promise.all([loadVersions(slug), loadSelectedDetail(true)])
 }
 
 function closeMobileDetail() {
@@ -630,22 +863,69 @@ function closeMobileDetail() {
   detail.value = null
   selectedFile.value = null
   selectedVersion.value = null
+  designCanvas.value = null
+  activePageId.value = null
   if (route.name !== 'artifacts') {
     router.push({ name: 'artifacts' })
   }
 }
 
-async function selectBoard(fname: string) {
-  selectedFile.value = fname
-  await loadSelectedDetail()
-}
-
-async function switchViewMode(mode: 'preview' | 'source') {
-  viewMode.value = mode
-  if (mode === 'source' && selectedFile.value && detail.value?.file !== selectedFile.value) {
-    await loadSelectedDetail()
+async function selectPage(pageId: string) {
+  activePageId.value = pageId
+  if (viewMode.value !== 'canvas') {
+    const firstOnPage = displayedFiles.value.find((f) => f !== 'canvas.json')
+    if (firstOnPage && firstOnPage !== selectedFile.value) {
+      selectedFile.value = firstOnPage
+      await loadSelectedDetail(false)
+    }
   }
 }
+
+async function selectBoard(fname: string) {
+  selectedFile.value = fname
+  if (viewMode.value === 'canvas') {
+    viewMode.value = 'preview'
+  }
+  const bMeta = designCanvas.value?.boards[fname]
+  framePreview.value = !!bMeta && bMeta.w <= 900
+  if (viewMode.value === 'source') {
+    await loadSelectedDetail(false)
+  }
+}
+
+function openBoardFromCanvas(fname: string) {
+  selectedFile.value = fname
+  viewMode.value = 'preview'
+  const bMeta = designCanvas.value?.boards[fname]
+  framePreview.value = !!bMeta && bMeta.w <= 900
+}
+
+async function switchViewMode(mode: 'canvas' | 'preview' | 'source') {
+  viewMode.value = mode
+  if (mode === 'source' && selectedFile.value && detail.value?.file !== selectedFile.value) {
+    await loadSelectedDetail(false)
+  }
+}
+
+useLiveRefresh(
+  ['artifact_stored'],
+  async (evt) => {
+    const prevLatest = latestVersion.value
+    await loadList(true)
+    const slug = typeof evt.slug === 'string' ? evt.slug : null
+    if (!slug || slug !== selectedSlug.value) return
+    const wasOnLatest =
+      selectedVersion.value == null || prevLatest == null || selectedVersion.value >= prevLatest
+    await loadVersions(slug)
+    const nextLatest = latestVersion.value
+    if (wasOnLatest && nextLatest != null && nextLatest !== selectedVersion.value) {
+      selectedVersion.value = nextLatest
+      await loadSelectedDetail(false)
+      flashLiveNotice(`Live · v${nextLatest}`)
+    }
+  },
+  { debounceMs: 400 }
+)
 
 function setSourceFilter(val: string) {
   sourceFilter.value = val
@@ -696,6 +976,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
+  window.clearTimeout(liveNoticeTimer)
   mobileMql?.removeEventListener('change', onMobileChange)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onWindowResize)
@@ -1134,14 +1415,42 @@ onBeforeUnmount(() => {
 }
 .board-tabs::-webkit-scrollbar { display: none; }
 
-.board-tab {
-  border: 1px solid var(--cp-rule);
+.live-notice {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--cp-gold-faint);
+  border: 1px solid var(--cp-gold);
+  color: var(--cp-ink);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.page-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px 6px;
+  border-bottom: 1px solid var(--cp-rule);
   background: var(--cp-paper);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  flex-shrink: 0;
+}
+.page-tabs::-webkit-scrollbar { display: none; }
+
+.page-tab {
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--cp-ink-mute);
   border-radius: var(--pp-pill, 6px);
-  padding: 5px 11px;
-  font-size: 12px;
-  font-family: var(--cp-font-mono);
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
@@ -1149,6 +1458,49 @@ onBeforeUnmount(() => {
     background var(--cp-dur-hover, 180ms) var(--cp-ease),
     border-color var(--cp-dur-hover, 180ms) var(--cp-ease),
     color var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.page-tab:hover {
+  color: var(--cp-ink-solid);
+  background: var(--cp-paper-raised);
+}
+
+.page-tab.active {
+  background: var(--cp-gold-faint);
+  border-color: var(--cp-gold);
+  color: var(--cp-ink-solid);
+}
+
+.board-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--cp-rule);
+  background: var(--cp-paper);
+  color: var(--cp-ink-mute);
+  border-radius: var(--pp-pill, 6px);
+  padding: 5px 11px;
+  font-size: 12px;
+  font-family: var(--cp-font-body);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background var(--cp-dur-hover, 180ms) var(--cp-ease),
+    border-color var(--cp-dur-hover, 180ms) var(--cp-ease),
+    color var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.board-tab-label {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-tab-dims {
+  font-family: var(--cp-font-mono);
+  font-size: 10.5px;
+  opacity: 0.7;
 }
 
 .board-tab:hover {
@@ -1171,7 +1523,30 @@ onBeforeUnmount(() => {
   transition: background var(--cp-dur-hover, 180ms) var(--cp-ease);
 }
 
+.preview-wrap.is-framed {
+  background: var(--cp-paper-deep);
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 20px;
+}
+
+.preview-frame-shell {
+  position: relative;
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid var(--cp-rule-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(var(--cp-ink-rgb), 0.14);
+}
+
 .preview-wrap.dark-preview {
+  background: #141413;
+}
+
+.preview-wrap.dark-preview .preview-frame-shell {
   background: #141413;
 }
 

@@ -109,6 +109,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, shallowRef, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import api from '@/api/client'
+import { useLiveRefresh } from '@/composables/useSSE'
 import Dotty from '@/components/Dotty.vue'
 
 // ---------------------------------------------------------------------------
@@ -697,6 +698,22 @@ async function loadData() {
   }
   // loading stays true when loaded === true; cleared after buildPoints() in onMounted
 }
+
+// ---------------------------------------------------------------------------
+// Live SSE refresh (preserves camera; disposes old point buffer cleanly)
+// ---------------------------------------------------------------------------
+useLiveRefresh(
+  ['memory_created', 'memory_updated', 'memory_deleted'],
+  async () => {
+    if (loading.value || !scene) return
+    await loadData()
+    if (loaded.value && scene) {
+      buildPoints()
+      loading.value = false
+    }
+  },
+  { debounceMs: 10000 }
+)
 
 // ---------------------------------------------------------------------------
 // Lifecycle
