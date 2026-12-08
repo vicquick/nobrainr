@@ -57,7 +57,9 @@ async def test_code_search_calls_search_memories_with_valid_signature():
     assert len(calls) == 1
     assert calls[0]["text_query"] == "parse gaeb x83"
     assert calls[0]["limit"] == 5
-    assert calls[0]["tags"] == ["code", "indexed", "kind:function"]
+    assert calls[0]["category"] == "code"
+    assert calls[0]["source_type"] == "code_index"
+    assert calls[0]["tags"] == ["kind:function"]
     assert result == [
         {
             "symbol": "parse_gaeb",
