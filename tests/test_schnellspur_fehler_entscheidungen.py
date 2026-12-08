@@ -150,7 +150,9 @@ async def test_oversized_decision_returns_the_error_instead_of_raising(monkeypat
 
 
 async def test_meeting_close_references_the_memory_id():
-    quelle = inspect.getsource(server.meeting_close)
+    from nobrainr.services import comms
+
+    quelle = inspect.getsource(comms.close_meeting_with_decision)
     assert 'stored.get("memory_id") or stored.get("queue_id")' in quelle
 
 
