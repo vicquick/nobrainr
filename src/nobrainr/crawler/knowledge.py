@@ -580,26 +580,5 @@ async def _mark_queued_crawled(url: str, *, error: str | None = None) -> None:
 
 
 async def ensure_crawl_queue_table() -> None:
-    """Create the crawl_queue table if it doesn't exist (with metadata column)."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS crawl_queue (
-                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                url TEXT NOT NULL,
-                tags TEXT[] DEFAULT '{}',
-                category TEXT DEFAULT 'documentation',
-                metadata JSONB DEFAULT '{}',
-                queued_at TIMESTAMPTZ DEFAULT NOW(),
-                crawled_at TIMESTAMPTZ,
-                error TEXT,
-                UNIQUE(url)
-            )
-        """)
-        # Add metadata column if missing (existing tables from before)
-        await conn.execute("""
-            DO $$ BEGIN
-                ALTER TABLE crawl_queue ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}';
-            EXCEPTION WHEN others THEN NULL;
-            END $$;
-        """)
+    """Compat no-op: ``crawl_queue`` DDL is now owned by ``nobrainr.db.schema``."""
+    return None

@@ -396,16 +396,7 @@ async def generate_community_summaries(
         return {"summarized": 0, "failed": 0}
 
     async with pool.acquire() as conn:
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS community_summaries (
-                community_id integer PRIMARY KEY,
-                title text,
-                summary text,
-                key_topics text[],
-                member_count integer,
-                updated_at timestamptz DEFAULT now()
-            )
-        """)
+        # community_summaries table is created in nobrainr.db.schema
         # Seeded Leiden keeps community_ids stable across runs, so a summary
         # whose community barely changed is still valid — skip it instead of
         # spending a GPU call on it. Without this the 150-call loop re-did the

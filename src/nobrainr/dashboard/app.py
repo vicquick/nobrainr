@@ -90,25 +90,13 @@ class ApiGzip:
 
 
 async def _warm_graph_cache():
-    """Background task: pre-compute graph layout cache on startup.
+    """Background task: pre-compute graph layout cache on startup (+5min)."""
+    from nobrainr.services.graph_projection import warm_graph_cache
 
-    Deferred to +5min on 2026-04-19: networkx spring_layout on 3500+
-    nodes pegs CPU for several minutes and starves the reranker /
-    memory_search pipeline. The graph cache only serves the dashboard
-    /api/graph endpoint — it should never delay MCP search.
-    """
-    import os
-    from nobrainr.dashboard.api import _GRAPH_CACHE_PATH
-    if os.path.exists(_GRAPH_CACHE_PATH):
-        return  # already cached (shouldn't happen after redeploy, but be safe)
     try:
         await asyncio.sleep(300)
-        from nobrainr.dashboard.api import api_graph
-        from starlette.requests import Request
-        scope = {"type": "http", "method": "GET", "path": "/api/graph", "query_string": b"refresh=true", "headers": []}
-        request = Request(scope)
-        await api_graph(request)
-        logger.info("Graph layout cache pre-warmed on startup")
+        if await warm_graph_cache():
+            logger.info("Graph layout cache pre-warmed on startup")
     except Exception:
         logger.warning("Graph cache pre-warm failed (will compute on first request)")
 
@@ -185,21 +173,7 @@ async def lifespan(app):
     except Exception:
         logger.exception("Category normalization failed")
 
-    # Ensure crawl_queue table exists for knowledge crawler
-    try:
-        from nobrainr.crawler.knowledge import ensure_crawl_queue_table
-        await ensure_crawl_queue_table()
-    except Exception:
-        logger.exception("Failed to create crawl_queue table")
-
-    # Ensure interest_signals table exists for interest tracking (Phase 5)
-    try:
-        from nobrainr.db.queries import ensure_interest_signals_table
-        await ensure_interest_signals_table()
-    except Exception:
-        logger.exception("Failed to create interest_signals table")
-
-    # Fire-and-forget backfill for any unextracted memories
+    # Fire-and-forget backfill for any unextracted memories (all tables created by init_schema above)
     backfill_task = asyncio.create_task(_auto_backfill())
 
     # Pre-warm graph layout cache (runs in background, ~60s)
@@ -218,11 +192,9 @@ async def lifespan(app):
     async def _warm_galaxy():
         try:
             await asyncio.sleep(600)
-            from nobrainr.dashboard.api import api_galaxy
-            from starlette.requests import Request
-            scope = {"type": "http", "method": "GET", "path": "/api/galaxy",
-                     "query_string": b"limit=10000", "headers": []}
-            await api_galaxy(Request(scope))
+            from nobrainr.services.graph_projection import warm_galaxy_cache
+
+            await warm_galaxy_cache(limit=10000)
             logger.info("Galaxy UMAP cache pre-warmed on startup")
         except Exception:
             logger.warning("Galaxy pre-warm failed (will compute on first request)")

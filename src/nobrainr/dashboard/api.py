@@ -20,6 +20,18 @@ from nobrainr.db import write_queue
 from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, EmbedTimeout
 from nobrainr.events import subscribe
 from nobrainr.extraction.llm import _direct_slots_url
+from nobrainr.services import graph_projection as _gp
+from nobrainr.services.graph_projection import (
+    _GALAXY_CACHE_GZ_PATH,
+    _GALAXY_CACHE_PATH,
+    _GRAPH_CACHE_PATH,
+    _GRAPH_KOMPAKT_FORMAT,  # noqa: F401
+    _compute_galaxy,
+    _galaxy_reduce,  # noqa: F401
+    _graph_kompakt_bytes,  # noqa: F401
+    graph_kompakt,
+    schedule_graph_refresh as _graph_im_hintergrund_erneuern,
+)
 
 log = logging.getLogger(__name__)
 
@@ -137,269 +149,42 @@ async def _log_auto_negative_outcomes(
         log.exception("auto-negative outcome logging failed")
 
 
-_GRAPH_CACHE_PATH = "/app/graph_cache/graph.json"
-_graph_erneuerung: asyncio.Task | None = None
-
-
-def _datei_bytes(pfad: str) -> bytes:
-    with open(pfad, "rb") as f:
-        return f.read()
-
-
-_GRAPH_KOMPAKT_FORMAT = "compact-1"
-
-
-def graph_kompakt(data: dict) -> dict:
-    """The graph as parallel arrays instead of one object per node and edge.
-
-    Measured 2026-11-10 on 3,498 nodes / 63,167 edges: the object form is
-    12.4 MB (2.9 MB gzipped), 8.6 MB of it the three UUIDs every edge carries.
-    Here an edge is two node indexes, an index into ``edge_labels`` and a
-    confidence. The dashboard never reads the edge id, so it is dropped; edges
-    whose endpoint is not among the nodes are dropped too (the client skipped
-    them anyway). Coordinates keep one decimal — the layout spans thousands.
-    """
-    nodes = [n["data"] for n in data.get("nodes", [])]
-    index = {n["id"]: i for i, n in enumerate(nodes)}
-    labels: dict[str, int] = {}
-    source: list[int] = []
-    target: list[int] = []
-    label: list[int] = []
-    confidence: list[float | None] = []
-    for edge in data.get("edges", []):
-        d = edge["data"]
-        s, t = index.get(d.get("source")), index.get(d.get("target"))
-        if s is None or t is None:
-            continue
-        source.append(s)
-        target.append(t)
-        label.append(labels.setdefault(d.get("label") or "", len(labels)))
-        c = d.get("confidence")
-        confidence.append(round(c, 2) if isinstance(c, (int, float)) else None)
-
-    def spalte(feld: str, standard=None) -> list:
-        return [n.get(feld, standard) for n in nodes]
-
-    def koordinate(feld: str) -> list[float]:
-        return [round(float(n.get(feld) or 0.0), 1) for n in nodes]
-
-    return {
-        "format": _GRAPH_KOMPAKT_FORMAT,
-        "nodes": {
-            "id": spalte("id"),
-            "label": spalte("label"),
-            "type": spalte("type"),
-            "description": spalte("description"),
-            "mention_count": spalte("mention_count", 0),
-            "x": koordinate("x"),
-            "y": koordinate("y"),
-            "community": spalte("community", -1),
-        },
-        "edges": {"source": source, "target": target, "label": label, "confidence": confidence},
-        "edge_labels": list(labels),
-    }
-
-
-def _graph_kompakt_bytes(pfad: str) -> bytes:
-    """Compact form of the cached graph, kept in a file beside the cache.
-
-    Rebuilt when the cache is newer than it; written to a temp file first so
-    a reader never sees half a file.
-    """
-    import os
-
-    kompakt = pfad + ".compact"
-    try:
-        if os.path.getmtime(kompakt) >= os.path.getmtime(pfad):
-            roh = _datei_bytes(kompakt)
-            if roh[:1] == b"{" and roh.rstrip()[-1:] == b"}":
-                return roh
-    except OSError:
-        pass
-    with open(pfad, "rb") as f:
-        data = json.load(f)
-    roh = json.dumps(graph_kompakt(data), separators=(",", ":"), ensure_ascii=False).encode()
-    try:
-        tmp = f"{kompakt}.{os.getpid()}.tmp"
-        with open(tmp, "wb") as f:
-            f.write(roh)
-        os.replace(tmp, kompakt)
-    except OSError:
-        log.warning("Could not write %s; serving the compact graph uncached", kompakt, exc_info=True)
-    return roh
-
-
-def _graph_im_hintergrund_erneuern() -> None:
-    """Recompute the graph layout without making a request wait for it.
-
-    At most one refresh at a time; a failure leaves the old cache in place.
-    """
-    global _graph_erneuerung
-    if _graph_erneuerung is not None and not _graph_erneuerung.done():
-        return
-
-    async def _lauf() -> None:
-        try:
-            scope = {"type": "http", "method": "GET", "path": "/api/graph",
-                     "query_string": b"refresh=true", "headers": []}
-            await api_graph(Request(scope))
-        except Exception:
-            log.warning("Background graph refresh failed; keeping the old cache", exc_info=True)
-
-    _graph_erneuerung = asyncio.create_task(_lauf())
-
-
-async def api_graph(request: Request) -> JSONResponse:
+async def api_graph(request: Request) -> Response:
     """Full knowledge graph with server-computed layout (Louvain + spring).
     Uses cached layout if available — cache rebuilt after community_detection runs."""
-    import os
-    import time as _time
-
-    # Serve from cache whenever there is one. A cache older than 24h is still
-    # served — the layout takes about a minute to compute (measured 60s on
-    # 2026-11-09) and the dashboard used to sit on a blank graph for that
-    # long. The refresh then runs in the background (stale-while-revalidate,
-    # same idea as /api/galaxy). The file is sent as bytes: parsing 12 MB of
-    # JSON just to serialise it again cost ~0.5s of event-loop time per call.
     force_refresh = request.query_params.get("refresh", "").lower() == "true"
-    # ?format=compact: parallel arrays, about a seventh of the size (see
-    # graph_kompakt). The object form stays the default for other callers.
     kompakt = request.query_params.get("format", "").lower() == "compact"
-    if not force_refresh and os.path.exists(_GRAPH_CACHE_PATH):
-        cache_age = _time.time() - os.path.getmtime(_GRAPH_CACHE_PATH)
-        try:
-            roh = await asyncio.to_thread(_graph_kompakt_bytes if kompakt else _datei_bytes, _GRAPH_CACHE_PATH)
-            if roh[:1] == b"{" and roh.rstrip()[-1:] == b"}":
-                if cache_age >= 86400:
-                    _graph_im_hintergrund_erneuern()
-                log.info("Serving graph from cache (%.0fs old, %d bytes)", cache_age, len(roh))
-                return Response(content=roh, media_type="application/json",
-                                headers={"X-Cache-Age": str(int(cache_age))})
-        except Exception:
-            pass  # cache unreadable, fall through to recompute
+    if not force_refresh:
+        cached = await _gp.load_graph_cached_bytes(
+            kompakt=kompakt,
+            cache_path=_GRAPH_CACHE_PATH,
+            on_stale=_graph_im_hintergrund_erneuern,
+        )
+        if cached is not None:
+            raw, cache_age = cached
+            return Response(
+                content=raw,
+                media_type="application/json",
+                headers={"X-Cache-Age": str(cache_age)},
+            )
 
     log.info("Computing graph layout (no cache or refresh requested)...")
-    t0 = _time.monotonic()
-
     try:
         min_conn = max(0, int(request.query_params.get("min_connections", "1")))
     except ValueError:
         min_conn = 1
-
-    # Cap node count for performance. Default: top 3500 by mention_count.
-    # 38k+ nodes → 3.5k nodes = 10x faster layout + smooth Sigma rendering.
     try:
         max_nodes = int(request.query_params.get("max_nodes", "3500"))
     except ValueError:
         max_nodes = 3500
-
-    data = await queries.get_all_entities_for_graph(min_connections=min_conn)
-
-    # Cap node count — but keep organic structure by selecting hubs + their neighbors.
-    # Pure top-N by mention_count = all hubs, avg_deg ~16, spring_layout rings.
-    # Star-expand: take top hub nodes, add all immediate neighbors up to cap.
-    # This gives dense cores + sparse periphery = organic Louvain blob shapes.
-    if len(data["nodes"]) > max_nodes:
-        # Build adjacency from edges
-        from collections import defaultdict as _dd
-        _adj: dict = _dd(set)
-        for e in data["edges"]:
-            _adj[e["data"]["source"]].add(e["data"]["target"])
-            _adj[e["data"]["target"]].add(e["data"]["source"])
-
-        # Sort all nodes by mention_count
-        data["nodes"].sort(key=lambda n: n["data"].get("mention_count") or 0, reverse=True)
-        all_node_map = {n["data"]["id"]: n for n in data["nodes"]}
-
-        # Phase 1: seed hubs (top 25% or up to 800)
-        n_hubs = min(800, max_nodes // 4)
-        hub_ids: set[str] = {n["data"]["id"] for n in data["nodes"][:n_hubs]}
-
-        # Phase 2: add neighbors of hubs until cap reached
-        kept_ids: set[str] = set(hub_ids)
-        for hub_id in hub_ids:
-            if len(kept_ids) >= max_nodes:
-                break
-            for nbr in _adj[hub_id]:
-                if nbr in all_node_map:
-                    kept_ids.add(nbr)
-                    if len(kept_ids) >= max_nodes:
-                        break
-
-        # Fill remaining slots with next highest mention_count if still under cap
-        if len(kept_ids) < max_nodes:
-            for n in data["nodes"]:
-                if n["data"]["id"] not in kept_ids:
-                    kept_ids.add(n["data"]["id"])
-                    if len(kept_ids) >= max_nodes:
-                        break
-
-        data["nodes"] = [n for n in data["nodes"] if n["data"]["id"] in kept_ids]
-        data["edges"] = [e for e in data["edges"]
-                         if e["data"]["source"] in kept_ids and e["data"]["target"] in kept_ids]
-
-    # Filter to connected nodes only (nodes with at least one edge)
     connected_only = request.query_params.get("connected_only", "true").lower() != "false"
-    if connected_only:
-        node_ids_in_edges: set[str] = set()
-        for edge in data["edges"]:
-            node_ids_in_edges.add(edge["data"]["source"])
-            node_ids_in_edges.add(edge["data"]["target"])
-        data["nodes"] = [n for n in data["nodes"] if n["data"]["id"] in node_ids_in_edges]
 
-    # Drop tiny disconnected components (< 6 nodes) — they form a ring in the layout
-    import networkx as nx
-    _G = nx.Graph()
-    _node_set = {n["data"]["id"] for n in data["nodes"]}
-    for n in data["nodes"]:
-        _G.add_node(n["data"]["id"])
-    for e in data["edges"]:
-        s, t = e["data"]["source"], e["data"]["target"]
-        if s in _node_set and t in _node_set:
-            _G.add_edge(s, t)
-    keep_ids: set[str] = set()
-    for comp in nx.connected_components(_G):
-        if len(comp) >= 6:
-            keep_ids |= comp
-    if keep_ids:
-        data["nodes"] = [n for n in data["nodes"] if n["data"]["id"] in keep_ids]
-        data["edges"] = [e for e in data["edges"]
-                         if e["data"]["source"] in keep_ids and e["data"]["target"] in keep_ids]
-
-    # Compute layout server-side. spring_layout / kamada_kawai are pure-Python
-    # CPU work that blocks for 10+ minutes on the full graph — push them off
-    # the event loop so the ASGI worker can keep serving requests during
-    # startup warmup and manual refreshes.
-    from nobrainr.layout import compute_graph_layout
-
-    layout = await asyncio.to_thread(
-        compute_graph_layout, data["nodes"], data["edges"],
+    data = await _gp.compute_graph_layout_data(
+        min_connections=min_conn,
+        max_nodes=max_nodes,
+        connected_only=connected_only,
+        cache_path=_GRAPH_CACHE_PATH,
     )
-
-    # Inject positions + community into node data
-    for node in data["nodes"]:
-        nid = node["data"]["id"]
-        if nid in layout:
-            node["data"]["x"] = layout[nid]["x"]
-            node["data"]["y"] = layout[nid]["y"]
-            node["data"]["community"] = layout[nid]["community"]
-        else:
-            node["data"]["x"] = 0.0
-            node["data"]["y"] = 0.0
-            node["data"]["community"] = -1
-
-    elapsed = _time.monotonic() - t0
-    log.info("Graph layout computed in %.1fs (%d nodes, %d edges)", elapsed, len(data["nodes"]), len(data["edges"]))
-
-    # Save to cache for fast subsequent loads
-    try:
-        import json
-        with open(_GRAPH_CACHE_PATH, "w") as f:
-            json.dump(data, f)
-        log.info("Graph cache saved to %s", _GRAPH_CACHE_PATH)
-    except Exception:
-        log.warning("Failed to save graph cache", exc_info=True)
-
     return JSONResponse(graph_kompakt(data) if kompakt else data)
 
 
@@ -2469,17 +2254,8 @@ async def api_facts_stats(request: Request) -> JSONResponse:
         return JSONResponse({"total_facts": 0, "coverage_pct": 0})
 
 
-_GALAXY_CACHE_PATH = "/tmp/nobrainr_galaxy_cache.json"
-_GALAXY_CACHE_GZ_PATH = "/tmp/nobrainr_galaxy_cache.json.gz"
-_galaxy_recomputing = False
-
-
 def _galaxy_cached_response(request: Request) -> Response:
-    """Serve the galaxy cache as raw bytes — no json parse/re-serialize.
-
-    Serves the pre-compressed .gz variant when the client accepts gzip
-    (browsers always do); falls back to plain JSON bytes otherwise.
-    """
+    """Serve the galaxy cache as raw bytes — no json parse/re-serialize."""
     import os
 
     accept = request.headers.get("accept-encoding", "")
@@ -2494,180 +2270,29 @@ def _galaxy_cached_response(request: Request) -> Response:
         return Response(f.read(), media_type="application/json")
 
 
-async def api_galaxy(request: Request) -> JSONResponse:
-    """3D galaxy visualization data — PCA-reduced embeddings for all memories.
-
-    Returns flat arrays for efficient Three.js InstancedBufferGeometry consumption.
-
-    Stale-while-revalidate: ANY existing cache is served immediately; if it
-    is older than the TTL, a background recompute refreshes it for the next
-    request. A user only ever blocks on the full UMAP when no cache exists
-    at all (first request after a redeploy, before the +10min pre-warm).
-    """
+async def api_galaxy(request: Request) -> Response:
+    """3D galaxy visualization data — PCA/UMAP embeddings with stale-while-revalidate."""
     import os
     import time as _time
 
-    global _galaxy_recomputing
-
-    cache_ttl = 1800  # 30 minutes
+    cache_ttl = 1800
     force = request.query_params.get("refresh", "").lower() == "true"
     limit = _int_param(request, "limit", 10000, hi=50000)
 
     if not force and os.path.exists(_GALAXY_CACHE_PATH):
         age = _time.time() - os.path.getmtime(_GALAXY_CACHE_PATH)
-        if age >= cache_ttl and not _galaxy_recomputing:
-            # Serve stale now, refresh in the background.
-            _galaxy_recomputing = True
-
-            async def _refresh() -> None:
-                global _galaxy_recomputing
-                try:
-                    await _compute_galaxy(limit)
-                    log.info("Galaxy: background SWR refresh complete")
-                except Exception:
-                    log.exception("Galaxy: background SWR refresh failed")
-                finally:
-                    _galaxy_recomputing = False
-
-            asyncio.create_task(_refresh())
+        if age >= cache_ttl:
+            _gp.schedule_galaxy_refresh(limit)
         return _galaxy_cached_response(request)
 
-    result = await _compute_galaxy(limit)
+    result = await _compute_galaxy(
+        limit,
+        cache_path=_GALAXY_CACHE_PATH,
+        cache_gz_path=_GALAXY_CACHE_GZ_PATH,
+    )
     if not os.path.exists(_GALAXY_CACHE_PATH):
-        # Empty DB — compute returned without writing a cache file.
         return JSONResponse(result)
     return _galaxy_cached_response(request)
-
-
-def _galaxy_reduce(matrix, count: int, dim: int):
-    """PCA → 50d → UMAP → 3d, normalized to [-1, 1]. Blocking; call via a thread."""
-    import numpy as np
-
-    # Dimensionality reduction: PCA → 50d → UMAP → 3d
-    log.info("Galaxy: reducing %d points from %dd to 3d...", count, dim)
-
-    # Step 1: PCA to 50d (fast, removes noise dimensions)
-    from sklearn.decomposition import PCA as SkPCA
-
-    pca_dim = min(50, dim, count - 1)
-    pca = SkPCA(n_components=pca_dim)
-    pca50 = pca.fit_transform(matrix)
-    log.info("Galaxy: PCA %dd → %dd (%.1f%% variance)", dim, pca_dim,
-             pca.explained_variance_ratio_.sum() * 100)
-
-    # Step 2: UMAP to 3d (preserves local + global structure)
-    try:
-        from umap import UMAP
-        reducer = UMAP(
-            n_components=3,
-            n_neighbors=15,
-            min_dist=0.1,
-            metric="euclidean",  # faster than cosine on PCA-reduced data
-            random_state=42,
-            n_epochs=200,  # default 500, trade some quality for speed
-            n_jobs=-1,  # use all CPU cores
-            low_memory=True,
-        )
-        coords = reducer.fit_transform(pca50)
-        log.info("Galaxy: UMAP → 3d complete")
-    except ImportError:
-        log.warning("Galaxy: umap-learn not installed, falling back to PCA-only 3d")
-        pca3 = SkPCA(n_components=3)
-        coords = pca3.fit_transform(pca50)
-    except Exception as exc:
-        log.warning("Galaxy: UMAP failed (%s), falling back to PCA-only 3d", exc)
-        pca3 = SkPCA(n_components=3)
-        coords = pca3.fit_transform(pca50)
-
-    # Normalize to [-1, 1] range
-    max_abs = np.abs(coords).max()
-    if max_abs > 0:
-        coords = (coords / max_abs).astype(np.float32)
-
-    return coords
-
-
-async def _compute_galaxy(limit: int) -> dict:
-    """Run the embeddings → PCA → UMAP pipeline and write the cache file."""
-    import json
-
-    from nobrainr.db.pool import get_pool
-
-    pool = await get_pool()
-
-    async with pool.acquire() as conn:
-        rows = await conn.fetch("""
-            SELECT id, embedding::float4[]::float8[] as emb, category, tier,
-                   COALESCE(summary, LEFT(content, 80)) as summary,
-                   source_type, importance
-            FROM memories
-            WHERE embedding IS NOT NULL
-            ORDER BY COALESCE(importance, 0.5) DESC, created_at DESC
-            LIMIT $1
-        """, limit)
-
-    if not rows:
-        return {"count": 0, "positions": [], "categories": [], "ids": []}
-
-    import numpy as np
-
-    count = len(rows)
-    dim = len(rows[0]["emb"])
-    matrix = np.zeros((count, dim), dtype=np.float32)
-    categories = []
-    tiers = []
-    ids = []
-    summaries = []
-    importances = []
-
-    for i, row in enumerate(rows):
-        emb = row["emb"]
-        if emb and len(emb) == dim:
-            matrix[i] = emb
-        categories.append(row["category"] or "other")
-        tiers.append(row["tier"] if row["tier"] is not None else 2)
-        ids.append(str(row["id"]))
-        summaries.append(row["summary"] or "")
-        importances.append(float(row["importance"]) if row["importance"] else 0.5)
-
-    # The reduction (PCA + UMAP) is pure CPU for minutes on 10k points. Run in
-    # the event loop it froze every other request — health checks, MCP calls,
-    # msg_send — for its whole duration (2 min 15 s on 2026-11-12, ten minutes
-    # after a restart, under load). A worker thread keeps the loop answering.
-    coords = await asyncio.to_thread(_galaxy_reduce, matrix, count, dim)
-
-    # Flatten for JSON transfer. Coordinates are normalized to [-1, 1];
-    # 4 decimals is sub-pixel at any zoom and roughly halves the JSON size
-    # vs full float repr.
-    positions = [round(float(v), 4) for v in coords.flatten()]
-
-    result = {
-        "count": count,
-        "positions": positions,
-        "categories": categories,
-        "tiers": tiers,
-        "ids": ids,
-        "summaries": summaries,
-        "importances": [round(v, 3) for v in importances],
-    }
-
-    # Cache — plain JSON plus a pre-compressed gz twin so cached requests
-    # are a raw byte read (no parse, no re-serialize, no per-request gzip).
-    def _write_cache() -> None:
-        import gzip as _gzip
-
-        payload = json.dumps(result, separators=(",", ":")).encode()
-        with open(_GALAXY_CACHE_PATH, "wb") as f:
-            f.write(payload)
-        with open(_GALAXY_CACHE_GZ_PATH, "wb") as f:
-            f.write(_gzip.compress(payload, 6))
-
-    try:
-        await asyncio.to_thread(_write_cache)
-    except Exception:
-        pass
-
-    return result
 
 
 async def api_health_detailed(request: Request) -> JSONResponse:
