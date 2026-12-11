@@ -63,6 +63,7 @@ dev = [
 
 [project.scripts]
 nobrainr = "nobrainr.cli:main"
+nobrainr-cli = "nobrainr.client_cli:main"
 nobrainr-mcp = "nobrainr.mcp.server:main"
 
 [build-system]
