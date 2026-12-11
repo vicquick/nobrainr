@@ -1,7 +1,6 @@
 """nobrainr MCP server — collective agent memory with knowledge graph."""
 
 import logging
-import re as _re
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
