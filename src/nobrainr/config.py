@@ -165,6 +165,13 @@ class Settings(BaseSettings):
     gpu_yield_recent_s: float = 1500.0
     gpu_yield_max_wait_s: float = 1800.0
     gpu_yield_poll_s: float = 15.0
+    # 2026-12-12: watch EVERY resident llama-swap model for activity, not only
+    # gpu_yield_models. A second chat model on the same GPU (qwen4 for coding
+    # agents) was invisible: a failed remote batch call saw "GPU idle" and ran
+    # locally next to it. Embedding/rerank models are always busy-ish and tiny;
+    # they never count.
+    gpu_yield_all_resident: bool = True
+    gpu_busy_ignore_models: list[str] = ["qwen3-embedding", "bge-reranker-v2-m3"]
     # 2026-12-02: bound for the memory_write_worker's single pre-park before
     # a queued write. None → gpu_yield_max_wait_s (unchanged priority). After
     # this park the write runs without parking again inside its row budget.
