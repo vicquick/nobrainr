@@ -1363,11 +1363,15 @@ onBeforeUnmount(() => {
 
 .ver-chip-wrap {
   position: relative;
+  /* nicht auf die Hoehe der Leiste strecken (Mobil: Preview/Source umbrechen) */
+  align-self: center;
+  flex: 0 0 auto;
 }
 .ver-chip {
   display: inline-block;
   white-space: nowrap;
   pointer-events: none;
+  line-height: 1.3;
 }
 .ver-chip::after {
   content: " ▾";
@@ -1660,6 +1664,7 @@ onBeforeUnmount(() => {
     padding-bottom: 2px;
   }
   .detail-actions::-webkit-scrollbar { display: none; }
+  .detail-actions .mode-tabs { flex-wrap: nowrap; }
 
   .board-tabs {
     padding: 6px 12px;
