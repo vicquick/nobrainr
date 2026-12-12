@@ -1324,7 +1324,8 @@ async def memory_embedding_backfill() -> dict:
             SELECT id, content, fts_context, category, tags
             FROM memories
             WHERE embedding IS NULL
-            ORDER BY created_at
+            -- rows that keep failing go last, so they never starve fresh messages
+            ORDER BY COALESCE((metadata->>'embed_attempts')::int, 0) >= 5, created_at
             LIMIT $1
             """,
             settings.memory_embedding_backfill_batch,

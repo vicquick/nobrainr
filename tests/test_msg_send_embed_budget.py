@@ -145,8 +145,10 @@ class _FakeConn:
         self.rows = rows
         self.pending_after = pending_after
         self.executed: list[tuple] = []
+        self.fetch_sql = ""
 
     async def fetch(self, sql, *args):
+        self.fetch_sql = sql
         return self.rows
 
     async def execute(self, sql, *args):
@@ -201,3 +203,5 @@ async def test_backfill_embeds_counts_failures_and_reports_pending():
     assert "SET embedding = $2" in sqls and "AND embedding IS NULL" in sqls
     assert "embed_attempts" in sqls  # failure counted, row kept (never deleted)
     assert "DELETE" not in sqls
+    # cto 12.12.: rows failing again and again go to the back of the batch
+    assert "embed_attempts')::int, 0) >= 5, created_at" in conn.fetch_sql
