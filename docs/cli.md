@@ -15,7 +15,7 @@ Every `cli-vX.Y.Z` tag publishes a GitHub release with one self-contained file, 
 ```bash
 gh release download --repo vicquick/nobrainr --pattern install-cli.sh   # newest cli-v* release
 bash install-cli.sh                       # -> ~/.local/bin/nobrainr-cli (root: /usr/local/bin), checksum verified
-bash install-cli.sh --version cli-v0.3.0 --url http://my-nobrainr:8420 --agent worker-1   # pin + write config
+bash install-cli.sh --version cli-v0.3.1 --url http://my-nobrainr:8420 --agent worker-1   # pin + write config
 ```
 
 Without `gh` the installer falls back to `curl` against the public release URL. Upgrading = running it again.
