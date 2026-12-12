@@ -531,6 +531,23 @@ CREATE INDEX IF NOT EXISTS idx_context_cards_subject
 CREATE INDEX IF NOT EXISTS idx_context_cards_built
     ON context_cards (built_at DESC);
 
+-- Project registry (2026-12-12): memories.project_id lets search and
+-- session_brief keep other projects out of a session's context. One resolver
+-- (services/projects.py) maps name/tag/source_machine/cwd -> project. A
+-- predecessor (bim-costing -> bimavo) stays visible to its successor.
+CREATE TABLE IF NOT EXISTS projects (
+    id              uuid DEFAULT uuidv7() PRIMARY KEY,
+    canonical       text NOT NULL UNIQUE,
+    aliases         text[] NOT NULL DEFAULT '{{}}',
+    repos           text[] NOT NULL DEFAULT '{{}}',
+    machines        text[] NOT NULL DEFAULT '{{}}',
+    predecessor_id  uuid REFERENCES projects(id),
+    status          text NOT NULL DEFAULT 'aktiv',
+    created_at      timestamptz DEFAULT now()
+);
+ALTER TABLE memories ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id);
+CREATE INDEX IF NOT EXISTS idx_memories_project_id ON memories (project_id);
+
 -- Brave web_search monthly usage counter: visibility + clean early
 -- quota error (Brave dashboard is capped at the free tier).
 CREATE TABLE IF NOT EXISTS web_search_usage (
@@ -1159,5 +1176,8 @@ CREATE TABLE IF NOT EXISTS community_summaries (
 
 
 async def init_schema(pool) -> None:
+    from nobrainr.services.projects import ensure_seed
+
     async with pool.acquire() as conn:
         await conn.execute(SCHEMA_SQL)
+        await ensure_seed(conn)

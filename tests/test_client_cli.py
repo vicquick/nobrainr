@@ -39,6 +39,12 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("NOBRAINR_CONFIG", str(tmp_path / "absent.env"))
 
+    def _no_cwd() -> str:
+        raise OSError("no cwd in tests")
+
+    # the session-project fallback reads the cwd; tests opt in explicitly
+    monkeypatch.setattr(client_cli.os, "getcwd", _no_cwd)
+
 
 def _mock_mcp(
     monkeypatch: pytest.MonkeyPatch, handler: Any, *, sse: bool = False, session: str | None = None
@@ -532,3 +538,32 @@ def test_sse_keepalive_cannot_extend_timeout(monkeypatch: pytest.MonkeyPatch, ca
     monkeypatch.setattr(client_cli.time, "monotonic", lambda: next(ticks))
     assert client_cli.main(["--timeout", "30", "search", "x"]) == 1
     assert "stream kept alive" in capsys.readouterr().err
+
+
+def test_search_sends_session_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: [])
+    assert client_cli.main(["search", "x"]) == 0
+    assert "project" not in calls[-1]["args"]  # no hint at all -> no filter
+    monkeypatch.setenv("NOBRAINR_AGENT", "agent-a")
+    assert client_cli.main(["search", "x"]) == 0
+    assert calls[-1]["args"]["project"] == "agent-a"  # role names its project
+    monkeypatch.setenv("NOBRAINR_PROJECT", "proj-b")
+    assert client_cli.main(["error-search", "x"]) == 0
+    assert calls[-1]["args"]["project"] == "proj-b"  # explicit setting beats the role
+    assert client_cli.main(["decision-search", "x", "--project", "proj-c"]) == 0
+    assert calls[-1]["args"]["project"] == "proj-c"
+    assert client_cli.main(["brief", "--alle"]) == 0
+    assert "project" not in calls[-1]["args"]
+
+
+def test_project_and_alle_are_exclusive(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        client_cli.main(["search", "x", "--project", "a", "--alle"])
+    assert exc.value.code == 2
+
+
+def test_cwd_is_last_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: [])
+    monkeypatch.setattr(client_cli.os, "getcwd", lambda: "/opt/repo-x")
+    assert client_cli.main(["search", "x"]) == 0
+    assert calls[-1]["args"]["project"] == "/opt/repo-x"

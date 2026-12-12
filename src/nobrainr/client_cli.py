@@ -40,6 +40,7 @@ CONFIG_KEYS = (
     "NOBRAINR_MACHINE",
     "NOBRAINR_TIMEOUT",
     "NOBRAINR_AGENT",
+    "NOBRAINR_PROJECT",
 )
 
 
@@ -403,15 +404,47 @@ def _parse_kv(pairs: list[str]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _project(args: argparse.Namespace) -> str | None:
+    """Session project for search/brief: --alle = none; else --project, NOBRAINR_PROJECT,
+    NOBRAINR_AGENT (a role like bimavo-cto names its project), then the working directory.
+    The server resolves the hint; one it does not know filters nothing."""
+    if getattr(args, "alle", False):
+        return None
+    for value in (getattr(args, "project", None), os.environ.get("NOBRAINR_PROJECT"),
+                  os.environ.get("NOBRAINR_AGENT")):
+        if value and value.strip():
+            return value.strip()
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def _with_project(payload: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    proj = _project(args)
+    if proj:
+        payload["project"] = proj
+    return payload
+
+
+def _add_project_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--project", help="Project to search in (default: NOBRAINR_PROJECT, NOBRAINR_AGENT, cwd)")
+    g.add_argument("--alle", action="store_true", help="Search all projects (no project filter)")
+
+
 def _cmd_search(client: NobrainrClient, args: argparse.Namespace) -> int:
     res = client.call_tool(
         "memory_search",
-        {
-            "query": args.query,
-            "limit": args.limit,
-            "tags": _csv(args.tags),
-            "category": args.category,
-        },
+        _with_project(
+            {
+                "query": args.query,
+                "limit": args.limit,
+                "tags": _csv(args.tags),
+                "category": args.category,
+            },
+            args,
+        ),
     )
 
     def fmt(data: Any) -> str:
@@ -498,7 +531,7 @@ def _cmd_decision_store(client: NobrainrClient, args: argparse.Namespace) -> int
 def _cmd_decision_search(client: NobrainrClient, args: argparse.Namespace) -> int:
     res = client.call_tool(
         "decision_search",
-        {"query": args.query, "scope": args.scope, "limit": args.limit},
+        _with_project({"query": args.query, "scope": args.scope, "limit": args.limit}, args),
     )
 
     def fmt(data: Any) -> str:
@@ -539,7 +572,7 @@ def _cmd_error_store(client: NobrainrClient, args: argparse.Namespace) -> int:
 def _cmd_error_search(client: NobrainrClient, args: argparse.Namespace) -> int:
     res = client.call_tool(
         "error_search",
-        {"error_text": args.query, "limit": args.limit},
+        _with_project({"error_text": args.query, "limit": args.limit}, args),
     )
 
     def fmt(data: Any) -> str:
@@ -776,7 +809,7 @@ def _cmd_crawl(client: NobrainrClient, args: argparse.Namespace) -> int:
 
 
 def _cmd_brief(client: NobrainrClient, args: argparse.Namespace) -> int:
-    res = client.call_tool("session_brief", {"task": args.task, "limit": args.limit})
+    res = client.call_tool("session_brief", _with_project({"task": args.task, "limit": args.limit}, args))
 
     def fmt(data: Any) -> str:
         cards = _items(data, "cards")
@@ -975,6 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", help="Comma-separated tags filter")
     p.add_argument("--category", help="Category filter")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    _add_project_args(p)
     p.set_defaults(func=_cmd_search)
 
     # get
@@ -1011,6 +1045,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scope", help="Optional scope filter (e.g. nobrainr/retrieval)")
     p.add_argument("--limit", type=int, default=5, help="Max results (default: 5)")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    _add_project_args(p)
     p.set_defaults(func=_cmd_decision_search)
 
     # error-store
@@ -1029,6 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("query", help="Error text or signature")
     p.add_argument("--limit", type=int, default=5, help="Max results (default: 5)")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    _add_project_args(p)
     p.set_defaults(func=_cmd_error_search)
 
     # inbox
@@ -1122,6 +1158,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=5, help="Max cards (default: 5)")
     p.add_argument("--max-chars", type=int, default=1500, help="Max chars per card (default: 1500)")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    _add_project_args(p)
     p.set_defaults(func=_cmd_brief)
 
     # presence

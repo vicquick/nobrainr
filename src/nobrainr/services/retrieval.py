@@ -153,8 +153,11 @@ _extract_temporal_bounds = extract_temporal_bounds
 # Session brief (context cards)
 # ──────────────────────────────────────────────
 
-async def get_session_brief(task: str | None = None, limit: int = 5) -> dict:
-    """Return pre-thought, trust-filtered context cards for a task (or newest cards)."""
+async def get_session_brief(task: str | None = None, limit: int = 5, project: str | None = None) -> dict:
+    """Return pre-thought, trust-filtered context cards for a task (or newest cards).
+
+    project (2026-12-12): drop cards whose subject is another project's name or
+    role (e.g. "qgis" for a bimavo session); cards about no project stay."""
     limit = max(1, min(limit, 12))
     task = (task or "").strip()
     pool = await db_pool.get_pool()
@@ -205,6 +208,18 @@ async def get_session_brief(task: str | None = None, limit: int = 5) -> dict:
         for r in rows
         if (r["score"] or 0) > 0.05
     ]
+    if project:
+        from nobrainr.services.projects import filter_ids, load_registry, resolve
+
+        keep = await filter_ids(project)
+        if keep:
+            reg = await load_registry()
+
+            def _foreign(subject: str | None) -> bool:
+                hit = resolve(reg, project=subject) if subject else None
+                return bool(hit) and hit.id not in keep
+
+            cards = [c for c in cards if not _foreign(c["subject"])]
     out: dict = {"cards": cards, "count": len(cards)}
     if not task:
         out["hinweis"] = "ohne task: neueste Karten — mit task kommen die passenden"
@@ -328,10 +343,16 @@ async def search_memories_pipeline(
     include_related: bool = False,
     trust_floor: float | None = None,
     include_agent_comm: bool = False,
+    project: str | None = None,
 ) -> list[dict]:
     """Full hybrid retrieval pipeline: route -> temporal parse -> embed/expand/HyDE ->
     parallel search -> RRF fuse -> budget-gated cross-encoder rerank -> chunk context
     -> trace/negative-outcome logging -> optional related-memory & trust-floor post-filters."""
+    from nobrainr.services.projects import filter_ids
+
+    # project (2026-12-12): name/alias/role/path of the session's project; keeps
+    # other projects out (unassigned rows and predecessors stay). None = all.
+    _project_ids = await filter_ids(project)
     _exclude_categories = (
         None
         if include_agent_comm
@@ -420,6 +441,7 @@ async def search_memories_pipeline(
             date_from=parsed_from,
             date_to=parsed_to,
             exclude_categories=_exclude_categories,
+            project_ids=_project_ids,
         )
         for q, emb in zip(all_queries, embeddings)
     ]
@@ -519,6 +541,7 @@ async def search_memories_pipeline(
             related_map = await queries.get_related_memories_batch(
                 [r["id"] for r in results],
                 limit_per_memory=3,
+                project_ids=_project_ids,
             )
             for row in results:
                 row["related_memories"] = related_map.get(row["id"], [])

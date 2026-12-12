@@ -44,10 +44,23 @@ nobrainr-cli --help
 | `NOBRAINR_MACHINE` | `socket.gethostname()` | Default `source_machine` tag |
 | `NOBRAINR_TIMEOUT` | `30` | HTTP request timeout in seconds |
 | `NOBRAINR_AGENT` | *(unset)* | Default agent for `inbox`, `send --from`, `presence`, `wait` |
+| `NOBRAINR_PROJECT` | *(unset)* | Session project for `search`, `error-search`, `decision-search`, `brief` |
 | `NOBRAINR_CONFIG` | `~/.config/nobrainr/cli.env` | Optional `KEY=VALUE` file holding the variables above |
 
 Precedence: command-line flag > environment > config file > default. Per call: `--url`, `--api-key`,
 `--timeout`, `--config`. `nobrainr-cli doctor` prints the effective settings and checks the server.
+
+### Project filter
+
+Memories carry a project (resolved on store from tags, the role in `source_machine` such as
+`<project>-<role>`, or a working directory). `search`, `error-search`, `decision-search` and `brief`
+keep other projects out: the session project comes from `--project`, else `NOBRAINR_PROJECT`, else
+`NOBRAINR_AGENT` (a role names its project), else the current directory. Memories without a project and
+the project's predecessors stay visible. A hint the server does not know filters nothing. `--alle`
+searches everything.
+
+The project filter is about relevance, not access control: any caller can leave it out. Do not build
+tenant separation on it.
 
 The client speaks MCP Streamable HTTP. It performs the `initialize` handshake and keeps the
 `Mcp-Session-Id`, so it works both against nobrainr directly (stateless) and through session-based MCP

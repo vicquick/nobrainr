@@ -42,8 +42,12 @@ async def store_memory(
     fts_context: str | None = None,
     event_ts: "datetime | None" = None,
     skip_if_duplicate: bool = False,
+    project_id: str | None = None,
 ) -> dict:
     """Insert a new memory row.
+
+    project_id (2026-12-12): resolved from tags / source_machine /
+    metadata["project"|"cwd"] via services.projects when not given.
 
     event_ts (2026-04-20): when provided, overrides the default now() for
     created_at. The write queue worker passes the queue row's
@@ -70,6 +74,13 @@ async def store_memory(
         content, category=category, confidence=confidence,
     )
     metadata = {**(metadata or {}), "quality_heuristic": True}
+    if project_id is None:
+        from nobrainr.services.projects import resolve_id
+
+        project_id = await resolve_id(
+            project=metadata.get("project"), tags=tags,
+            source_machine=source_machine, cwd=metadata.get("cwd"),
+        )
 
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -93,8 +104,9 @@ async def store_memory(
             """
             INSERT INTO memories (content, summary, embedding, source_type, source_machine,
                                   source_ref, tags, category, confidence, metadata,
-                                  embedding_model, fts_context, created_at, quality_score)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, COALESCE($13, now()), $14)
+                                  embedding_model, fts_context, created_at, quality_score, project_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, COALESCE($13, now()), $14,
+                    $15::uuid)
             RETURNING id, created_at
             """,
             content,
@@ -111,6 +123,7 @@ async def store_memory(
             fts_context,
             event_ts,
             heuristic_score,
+            project_id,
         )
         result = {"id": str(row["id"]), "created_at": row["created_at"].isoformat()}
         publish("memory_created", {"id": result["id"]})
@@ -231,7 +244,10 @@ async def search_memories(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     exclude_categories: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> list[dict]:
+    """project_ids (2026-12-12): keep only these projects plus unassigned rows
+    (project_id IS NULL), so another project's knowledge stays out; None = all."""
     pool = await get_pool()
     vec = np.array(embedding, dtype=np.float32)
 
@@ -245,6 +261,7 @@ async def search_memories(
             include_cold=include_cold,
             date_from=date_from, date_to=date_to,
             exclude_categories=exclude_categories,
+            project_ids=project_ids,
         )
 
     # Two-phase vector search: halfvec HNSW index scan for candidates → full-precision re-ranking
@@ -294,6 +311,10 @@ async def search_memories(
     if source_machine:
         conditions.append(f"source_machine = ${idx}")
         params.append(source_machine)
+        idx += 1
+    if project_ids:
+        conditions.append(f"(project_id IS NULL OR project_id = ANY(${idx}::uuid[]))")
+        params.append(list(project_ids))
         idx += 1
     # Temporal filters (v6.5, 2026-04-11) — phase 1 of the query intent
     # parser work. Agents can pass date_from/date_to today; a future LLM-
@@ -373,6 +394,7 @@ def _build_filter_clause(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     exclude_categories: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> tuple[str, list, int]:
     """Build shared WHERE filter fragment for hybrid search sub-queries.
 
@@ -415,6 +437,10 @@ def _build_filter_clause(
         conditions.append(f"created_at <= ${idx}")
         params.append(date_to)
         idx += 1
+    if project_ids:
+        conditions.append(f"(project_id IS NULL OR project_id = ANY(${idx}::uuid[]))")
+        params.append(list(project_ids))
+        idx += 1
     if exclude_categories:
         # NULL category passes: "not a message" must not need a category.
         conditions.append(f"(category IS NULL OR category <> ALL(${idx}::text[]))")
@@ -436,6 +462,7 @@ async def fts_memories(
     category: str | None = None,
     source_machine: str | None = None,
     exclude_categories: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> list[dict]:
     """Full-text matches only: no embedding, no reranker, no graph branches.
 
@@ -454,6 +481,7 @@ async def fts_memories(
     extra, fparams, _ = _build_filter_clause(
         4, tags, category, None, source_machine,
         exclude_categories=exclude_categories,
+        project_ids=project_ids,
     )
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -497,6 +525,7 @@ async def _hybrid_search_rrf(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     exclude_categories: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> list[dict]:
     """Hybrid search using Reciprocal Rank Fusion of vector + full-text results."""
     # Overfetch: see scalar search_memories above for rationale.
@@ -519,6 +548,7 @@ async def _hybrid_search_rrf(
             5, tags, category, source_type, source_machine,
             date_from=date_from, date_to=date_to,
             exclude_categories=exclude_categories,
+            project_ids=project_ids,
         )
         vec_rows = await conn.fetch(
             f"""
@@ -553,6 +583,7 @@ async def _hybrid_search_rrf(
             3, tags, category, source_type, source_machine,
             date_from=date_from, date_to=date_to,
             exclude_categories=exclude_categories,
+            project_ids=project_ids,
         )
         fts_rows = await conn.fetch(
             f"""
@@ -594,6 +625,7 @@ async def _hybrid_search_rrf(
                 n + 2, tags, category, source_type, source_machine,
                 date_from=date_from, date_to=date_to,
                 exclude_categories=exclude_categories,
+                project_ids=project_ids,
             )
             id_sql = f"""
                 SELECT id, content, summary, source_type, source_machine, tags, category,
@@ -631,6 +663,7 @@ async def _hybrid_search_rrf(
                 4, tags, category, source_type, source_machine,
                 date_from=date_from, date_to=date_to,
                 exclude_categories=exclude_categories,
+                project_ids=project_ids,
             )
 
             # Phase A: pg_trgm seed match
@@ -2771,7 +2804,20 @@ async def find_or_create_entity(
     description: str | None = None,
     embedding: list[float] | None = None,
 ) -> str:
-    """Find entity by canonical name or create it. Returns entity ID."""
+    """Find entity by canonical name or create it. Returns entity ID.
+
+    Project aliases (2026-12-12): a project-like entity whose name is a project
+    alias ("BIM-AVO", "Bimavo platform") lands on the project's canonical node
+    (name = canonical, type "project") instead of a new twin.
+    """
+    from nobrainr.services.projects import entity_project, load_registry
+
+    try:
+        proj = entity_project(await load_registry(), name, entity_type)
+    except Exception:
+        proj = None
+    if proj:
+        name, entity_type = proj.canonical, "project"
     canonical = _canonical_entity_name(name)
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -4724,6 +4770,7 @@ async def get_related_memories_batch(
     memory_ids: list[str],
     *,
     limit_per_memory: int = 3,
+    project_ids: list[str] | None = None,
 ) -> dict[str, list[dict]]:
     """For each memory_id in ``memory_ids``, return the top-N memories
     that share at least one entity via ``entity_memories``.
@@ -4790,6 +4837,7 @@ async def get_related_memories_batch(
                 JOIN memories m ON m.id = em2.memory_id
                 WHERE m.id != se.source_id
                   AND m.embedding IS NOT NULL
+                  AND ($3::uuid[] IS NULL OR m.project_id IS NULL OR m.project_id = ANY($3::uuid[]))
                 GROUP BY
                     se.source_id, m.id, m.content, m.summary, m.category,
                     m.tags, m.importance, m.created_at
@@ -4812,6 +4860,7 @@ async def get_related_memories_batch(
             """,
             uuids,
             limit_per_memory,
+            list(project_ids) if project_ids else None,
         )
 
     # Group by source_id in Python. Every input key lands in the result
