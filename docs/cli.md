@@ -59,6 +59,9 @@ keep other projects out: the session project comes from `--project`, else `NOBRA
 the project's predecessors stay visible. A hint the server does not know filters nothing. `--alle`
 searches everything.
 
+The project filter is about relevance, not access control: any caller can leave it out. Do not build
+tenant separation on it.
+
 The client speaks MCP Streamable HTTP. It performs the `initialize` handshake and keeps the
 `Mcp-Session-Id`, so it works both against nobrainr directly (stateless) and through session-based MCP
 proxies/gateways.

@@ -11,9 +11,20 @@
 -- are typed organization/person and must stay separate nodes. Only the projects
 -- in services/projects.py FOLD_PROJECTS (bimavo, bim-costing) fold: "QGIS Server",
 -- "Remotion", "Dawarich" are upstream software, not vic's project nodes.
--- Run: psql -v ON_ERROR_STOP=1 -f 2026-12-12-project-alias-fold.sql
+-- Run (fleet): only as a registered FREI-LAUF with the sha256 of this file
+-- (reader redteam) — it deletes rows in entity_memories/entity_relations.
+-- Before it: pg_dump -t entities -t entity_relations -t entity_memories (the
+-- backup tables below hold the folded nodes and the loser links, not the full
+-- graph). A second run aborts: the backups would not be refreshed.
 
 BEGIN;
+
+DO $$
+BEGIN
+    IF to_regclass('public.projectfold_bak_entities') IS NOT NULL THEN
+        RAISE EXCEPTION 'projectfold_bak_entities exists: fold already ran (restore or rename the backups first)';
+    END IF;
+END $$;
 
 CREATE TEMP TABLE alias_key AS
 SELECT p.id AS project_id, p.canonical, regexp_replace(lower(a), '[^a-z0-9]', '', 'g') AS k
@@ -44,11 +55,11 @@ SELECT 'vorher' AS stand, fw.canonical, count(fs.id) AS knoten, sum(fs.mention_c
 FROM fold_winner fw JOIN fold_set fs USING (project_id) GROUP BY fw.canonical ORDER BY 1, 2;
 
 -- Backups (never dropped by this script)
-CREATE TABLE IF NOT EXISTS projectfold_bak_entities AS
+CREATE TABLE projectfold_bak_entities AS
     SELECT e.* FROM entities e WHERE e.id IN (SELECT id FROM fold_set);
-CREATE TABLE IF NOT EXISTS projectfold_bak_entity_memories AS
+CREATE TABLE projectfold_bak_entity_memories AS
     SELECT em.* FROM entity_memories em JOIN fold_map m ON m.loser_id = em.entity_id;
-CREATE TABLE IF NOT EXISTS projectfold_bak_relations AS
+CREATE TABLE projectfold_bak_relations AS
     SELECT r.* FROM entity_relations r
     JOIN fold_map m ON m.loser_id IN (r.source_entity_id, r.target_entity_id);
 
