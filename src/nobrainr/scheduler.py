@@ -171,6 +171,9 @@ JOB_REGISTRY: tuple[JobSpec, ...] = (
     JobSpec("contextual_prefix_backfill", "llm", 2.0, "contextual_prefix_backfill", initial_delay=5 * 60),
     JobSpec("lesson_classifier", "llm", lambda: settings.lesson_classifier_interval_hours, "lesson_classifier", initial_delay=38 * 60),
     JobSpec("conversation_embedding_backfill", "llm", 1.0, "conversation_embedding_backfill", initial_delay=9 * 60),
+    # 12.12.2026: msg_send rows stored without a vector (embed budget missed). "system", not "llm":
+    # embedding is not chat, the LLM pause must not hold agent messages unembedded for hours.
+    JobSpec("memory_embedding_backfill", "system", 0.1, "memory_embedding_backfill", initial_delay=90),
     JobSpec("observation_consolidate", "llm", 0.5, "observation_consolidate", initial_delay=5 * 60),
     JobSpec("procedural_distill", "llm", lambda: settings.procedural_distill_interval_hours, "procedural_distill", initial_delay=40 * 60),
     JobSpec("claim_kind_classifier", "llm", lambda: settings.claim_kind_interval_hours, "claim_kind_classifier", initial_delay=9 * 60),

@@ -333,6 +333,7 @@ async def send_message(
         confidence=1.0,
         skip_dedup=True,
         defer_extraction=True,
+        embed_budget_s=settings.msg_embed_budget_s or None,
     )
     memory_id = result.get("memory_id") or result.get("id")
     payload = json.dumps({

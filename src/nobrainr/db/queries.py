@@ -29,7 +29,7 @@ _VEC = f"vector({_cfg.embedding_dimensions})"
 
 async def store_memory(
     content: str,
-    embedding: list[float],
+    embedding: list[float] | None,
     *,
     summary: str | None = None,
     source_type: str = "manual",
@@ -111,7 +111,7 @@ async def store_memory(
             """,
             content,
             summary,
-            np.array(embedding, dtype=np.float32),
+            np.array(embedding, dtype=np.float32) if embedding is not None else None,
             source_type,
             source_machine,
             source_ref,
