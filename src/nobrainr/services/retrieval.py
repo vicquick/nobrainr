@@ -541,6 +541,7 @@ async def search_memories_pipeline(
             related_map = await queries.get_related_memories_batch(
                 [r["id"] for r in results],
                 limit_per_memory=3,
+                project_ids=_project_ids,
             )
             for row in results:
                 row["related_memories"] = related_map.get(row["id"], [])

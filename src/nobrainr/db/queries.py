@@ -4770,6 +4770,7 @@ async def get_related_memories_batch(
     memory_ids: list[str],
     *,
     limit_per_memory: int = 3,
+    project_ids: list[str] | None = None,
 ) -> dict[str, list[dict]]:
     """For each memory_id in ``memory_ids``, return the top-N memories
     that share at least one entity via ``entity_memories``.
@@ -4836,6 +4837,7 @@ async def get_related_memories_batch(
                 JOIN memories m ON m.id = em2.memory_id
                 WHERE m.id != se.source_id
                   AND m.embedding IS NOT NULL
+                  AND ($3::uuid[] IS NULL OR m.project_id IS NULL OR m.project_id = ANY($3::uuid[]))
                 GROUP BY
                     se.source_id, m.id, m.content, m.summary, m.category,
                     m.tags, m.importance, m.created_at
@@ -4858,6 +4860,7 @@ async def get_related_memories_batch(
             """,
             uuids,
             limit_per_memory,
+            list(project_ids) if project_ids else None,
         )
 
     # Group by source_id in Python. Every input key lands in the result

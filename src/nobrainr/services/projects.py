@@ -8,11 +8,15 @@ the backfill, the entity alias fold at extraction time and the search filter.
 Resolution order (first hit wins):
 
 1. an explicit project hint (alias, ``project:<name>``, or a path)
-2. tags (``project:<name>`` / ``repo:<name>`` / a bare alias tag); most hits win,
-   ties go to the tag that came first
+2. marked tags ``project:<name>`` / ``repo:<name>``
 3. a working directory (``/opt/<repo>-wt-x/...``)
 4. ``source_machine`` when it names a role of a project (``<project>-<role>``);
    a bare host name (``HOST_MACHINES``) is never a project
+5. bare alias tags ("qgis", "stt") — last, because a bimavo memory may mention
+   another project in a tag without being about it (cto 01a269d8)
+
+For tags, most hits win and ties go to the tag that came first. Hints of the
+wrong type (a number, a list) are ignored, never raised on.
 
 Matching is on an alnum-folded key ("BIM-AVO" == "bimavo"). A path segment or
 role name matches by its longest dash/underscore prefix ("nobrainr-wt-cli" ->
@@ -109,6 +113,27 @@ class Registry:
         return out
 
 
+def _text(value: Any) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _best_tag(reg: Registry, tags: Iterable[Any], *, marked: bool) -> Project | None:
+    counts: dict[str, int] = {}
+    first: dict[str, int] = {}
+    for i, tag in enumerate(tags):
+        if not isinstance(tag, str):
+            continue
+        if marked != tag.lower().startswith(_PREFIXES):
+            continue
+        hit = reg.exact(tag)
+        if hit:
+            counts[hit.id] = counts.get(hit.id, 0) + 1
+            first.setdefault(hit.id, i)
+    if not counts:
+        return None
+    return reg.get(min(counts, key=lambda pid: (-counts[pid], first[pid])))
+
+
 def _from_path(reg: Registry, path: str) -> Project | None:
     # deepest segment first: /opt/bimavo-wt/nobrainr-x is about nobrainr
     for seg in reversed([s for s in path.split("/") if s]):
@@ -127,32 +152,30 @@ def resolve(
     cwd: str | None = None,
 ) -> Project | None:
     """Map the given hints to a project, or None when nothing says which project."""
-    if project and project.strip():
-        hint = project.strip()
+    hint = _text(project)
+    if hint:
         if "/" in hint:
             return _from_path(reg, hint)
         return reg.exact(hint) or reg.prefix(hint)
 
-    counts: dict[str, int] = {}
-    first: dict[str, int] = {}
-    for i, tag in enumerate(tags or ()):
-        hit = reg.exact(str(tag))
-        if hit:
-            counts[hit.id] = counts.get(hit.id, 0) + 1
-            first.setdefault(hit.id, i)
-    if counts:
-        best = min(counts, key=lambda pid: (-counts[pid], first[pid]))
-        return reg.get(best)
+    tag_list = list(tags) if isinstance(tags, (list, tuple)) else []
+    hit = _best_tag(reg, tag_list, marked=True)
+    if hit:
+        return hit
 
-    if cwd:
-        hit = _from_path(reg, cwd)
+    path = _text(cwd)
+    if path:
+        hit = _from_path(reg, path)
         if hit:
             return hit
 
-    sm = (source_machine or "").strip().lower()
+    sm = (_text(source_machine) or "").lower()
     if sm and sm not in HOST_MACHINES and _SPLIT.search(sm):
-        return reg.prefix(sm)
-    return None
+        hit = reg.prefix(sm)
+        if hit:
+            return hit
+
+    return _best_tag(reg, tag_list, marked=False)
 
 
 def entity_project(reg: Registry, name: str, entity_type: str) -> Project | None:
@@ -230,10 +253,9 @@ async def load_registry(force: bool = False) -> Registry:
 async def resolve_id(**hints: Any) -> str | None:
     """resolve() against the live registry; never raises (store path must not fail on this)."""
     try:
-        reg = await load_registry()
+        hit = resolve(await load_registry(), **hints)
     except Exception:
         return None
-    hit = resolve(reg, **hints)
     return hit.id if hit else None
 
 
@@ -242,10 +264,13 @@ async def filter_ids(project: str | None) -> list[str] | None:
 
     An unknown project hint filters nothing rather than hiding everything.
     """
-    if not project or not project.strip():
+    if not _text(project):
         return None
-    reg = await load_registry()
-    hit = resolve(reg, project=project)
+    try:
+        reg = await load_registry()
+        hit = resolve(reg, project=project)
+    except Exception:
+        return None  # a broken registry must not break search: unfiltered
     return reg.lineage(hit) if hit else None
 
 

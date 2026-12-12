@@ -43,7 +43,12 @@ def _canon(p: P.Project | None) -> str | None:
         ({"source_machine": "bimavo"}, None),  # the host, not the project
         ({"source_machine": "chatgpt"}, None),
         ({"source_machine": "workserver"}, None),
-        ({"tags": ["nobrainr"], "source_machine": "bimavo-cto"}, "nobrainr"),  # tags beat role
+        ({"tags": ["stt"], "source_machine": "bimavo-cto"}, "bimavo"),  # role beats a bare tag
+        ({"tags": ["project:nobrainr"], "source_machine": "bimavo-cto"}, "nobrainr"),  # marked tag beats role
+        ({"tags": ["qgis"], "cwd": "/opt/nobrainr"}, "nobrainr"),  # cwd beats a bare tag
+        ({"tags": ["qgis"], "source_machine": "bimavo"}, "qgis"),  # host says nothing -> bare tag
+        ({"project": 123, "cwd": ["x"], "source_machine": 7, "tags": "bimavo"}, None),  # wrong types ignored
+        ({"tags": [None, 5, "nobrainr"]}, "nobrainr"),
         ({"cwd": "/opt/nobrainr-wt-x", "source_machine": "bimavo-cto"}, "nobrainr"),  # cwd beats role
         ({"project": "qgis", "tags": ["bimavo"]}, "qgis"),  # explicit beats tags
     ],
@@ -113,3 +118,57 @@ async def test_resolve_id_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(P, "load_registry", broken)
     assert await P.resolve_id(tags=["bimavo"]) is None
+
+
+async def test_resolve_id_survives_odd_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_load(force: bool = False) -> P.Registry:
+        return _reg()
+
+    monkeypatch.setattr(P, "load_registry", fake_load)
+    # store_memory passes metadata["cwd"] / ["project"] through unchecked
+    assert await P.resolve_id(project=123, tags=["x"], source_machine=None, cwd=123) is None
+    assert await P.resolve_id(project=None, tags=None, source_machine="bimavo-cto", cwd={"a": 1}) == "p-bim"
+
+
+async def test_filter_ids_unfiltered_when_registry_breaks(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(force: bool = False) -> P.Registry:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(P, "load_registry", broken)
+    assert await P.filter_ids("bimavo") is None
+
+
+async def test_store_memory_never_fails_on_project_hints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """store_memory resolves the project before the INSERT; odd metadata must not lose the write."""
+    seen: dict = {}
+
+    class _Conn:
+        async def fetchrow(self, sql: str, *args):
+            seen["project_id"] = args[-1]
+            from datetime import datetime, timezone
+            return {"id": "m-1", "created_at": datetime(2026, 12, 12, tzinfo=timezone.utc)}
+
+    class _Acq:
+        async def __aenter__(self):
+            return _Conn()
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Pool:
+        def acquire(self):
+            return _Acq()
+
+    async def fake_pool():
+        return _Pool()
+
+    async def fake_load(force: bool = False) -> P.Registry:
+        return _reg()
+
+    monkeypatch.setattr(queries, "get_pool", fake_pool)
+    monkeypatch.setattr(queries, "publish", lambda *a, **k: None)
+    monkeypatch.setattr(P, "load_registry", fake_load)
+    res = await queries.store_memory("text", [0.0] * 4, source_machine="bimavo-cto",
+                                     metadata={"cwd": 123, "project": ["x"]})
+    assert res["id"] == "m-1"
+    assert seen["project_id"] == "p-bim"
