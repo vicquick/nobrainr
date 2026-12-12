@@ -33,7 +33,7 @@ from typing import Any
 
 DEFAULT_URL = "http://localhost:8420"
 DEFAULT_TIMEOUT = 30.0
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 CONFIG_KEYS = (
     "NOBRAINR_URL",
     "NOBRAINR_API_KEY",
