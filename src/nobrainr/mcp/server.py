@@ -331,7 +331,7 @@ def _alias(name: str, wert, alias: str, alias_wert):
 # Tool: session_brief (C1, 2026-07-14) — system delivers, agent doesn't search
 # ──────────────────────────────────────────────
 @mcp.tool()
-async def session_brief(task: str | None = None, limit: int = 5) -> dict:
+async def session_brief(task: str | None = None, limit: int = 5, project: str | None = None) -> dict:
     """Get pre-thought, trust-filtered context cards for a task — call this ONCE
     at the start of work instead of running several memory_search calls.
 
@@ -345,12 +345,14 @@ async def session_brief(task: str | None = None, limit: int = 5) -> dict:
         task: What you're about to work on (a phrase or sentence). Optional:
             without it you get the most recently built cards (newest first).
         limit: Max cards to return (default 5).
+        project: Session project (name/alias/role/path); cards about another
+            project are dropped. Omit for all.
 
     Returns:
         {"cards": [{title, brief, subject, trust_score, built_at}], "count": N}
         Fall back to memory_search for anything the cards don't cover.
     """
-    return await _retrieval_svc.get_session_brief(task=task, limit=limit)
+    return await _retrieval_svc.get_session_brief(task=task, limit=limit, project=project)
 
 
 # ──────────────────────────────────────────────
@@ -623,11 +625,16 @@ async def memory_search(
     include_related: bool = False,
     trust_floor: float | None = None,
     include_agent_comm: bool = False,
+    project: str | None = None,
 ) -> list[dict]:
     """Semantic search across all memories, ranked by relevance (similarity + recency + importance).
 
     Uses hybrid search by default: combines vector similarity with full-text
     keyword matching via Reciprocal Rank Fusion (RRF) for best recall.
+
+    project: the session's project (name, alias, role like "bimavo-cto", or a
+    path). Other projects' memories are left out; unassigned ones and the
+    project's predecessors stay. Omit to search everything.
     """
     return await _retrieval_svc.search_memories_pipeline(
         query=query,
@@ -648,6 +655,7 @@ async def memory_search(
         include_related=include_related,
         trust_floor=trust_floor,
         include_agent_comm=include_agent_comm,
+        project=project,
     )
 
 
@@ -988,6 +996,7 @@ async def decision_search(
     scope: str | None = None,
     status: str = "active",
     limit: int = 10,
+    project: str | None = None,
 ) -> dict:
     """Search decisions only (category='decision') — filters out observational
     learnings and other free-form memories so agents get only prescriptive
@@ -1001,15 +1010,20 @@ async def decision_search(
             'nobrainr/retrieval' and 'nobrainr/extraction'.
         status: 'active' (default), 'deprecated', 'superseded', or '*' for all.
         limit: Max results. Default 10.
+        project: Session project (name/alias/role/path): other projects' decisions
+            are left out, unassigned ones stay. Omit for all.
     """
     # Delegate to memory_search with category='decision' then post-filter.
     from nobrainr.embeddings.ollama import embed_text
+    from nobrainr.services.projects import filter_ids
+
     embedding = await embed_text(query)
     raw = await queries.search_memories(
         embedding=embedding,
         limit=max(limit * 3, 30),  # overfetch so post-filter on scope/status has room
         text_query=query,
         category="decision",
+        project_ids=await filter_ids(project),
     )
     out: list[dict] = []
     for m in raw:
@@ -1712,6 +1726,7 @@ async def error_search(
     error_text: str,
     limit: int = 5,
     source_machine: str | None = None,
+    project: str | None = None,
 ) -> list[dict]:
     """Search for known error patterns matching an error message.
 
@@ -1723,12 +1738,14 @@ async def error_search(
         error_text: The error message or stack trace to search for.
         limit: Max results (default 5).
         source_machine: Filter to errors from a specific host.
+        project: Session project; other projects' errors are left out. Omit for all.
     """
     results = await memory_search(
         query=error_text,
         limit=limit,
         tags=["error-pattern"],
         source_machine=source_machine,
+        project=project,
         hybrid=True,
         include_cold=True,  # errors are always worth finding, even if cold
     )
