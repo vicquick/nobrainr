@@ -154,9 +154,13 @@
 
               <span v-if="liveNotice" class="live-notice">{{ liveNotice }}</span>
 
-              <label v-if="versions.length > 0" class="ver-select-label">
+              <label v-if="versions.length > 0" class="ver-select-label ver-chip-wrap">
                 <span class="sr-only">Version</span>
-                <select v-model.number="selectedVersion" class="folio-select" @change="onVersionChange">
+                <!-- Closed state shows only "v2"; the opened list keeps the full
+                     "v2 (latest) · date" lines. The native select sits invisibly on
+                     top of the chip, so tap/keyboard still open the system picker. -->
+                <span class="folio-select ver-chip" aria-hidden="true">v{{ selectedVersion }}</span>
+                <select v-model.number="selectedVersion" class="folio-select ver-chip-select" @change="onVersionChange">
                   <option v-for="v in versions" :key="v.version" :value="v.version">
                     v{{ v.version }}{{ v.version === latestVersion ? ' (latest)' : '' }} · {{ formatDate(v.created_at) }}
                   </option>
@@ -1357,6 +1361,29 @@ onBeforeUnmount(() => {
   max-width: 78ch;
 }
 
+.ver-chip-wrap {
+  position: relative;
+}
+.ver-chip {
+  display: inline-block;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ver-chip::after {
+  content: " ▾";
+  opacity: 0.6;
+}
+.folio-select.ver-chip-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  opacity: 0;
+  cursor: pointer;
+}
+.ver-chip-wrap:focus-within .ver-chip {
+  border-color: var(--cp-ink-solid);
+}
 .ver-select-label,
 .interactive-toggle {
   display: inline-flex;
