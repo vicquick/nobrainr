@@ -61,6 +61,9 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{set
 -- v5: Memory tiering (0=pinned, 1=hot, 2=standard, 3=cold)
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS tier smallint DEFAULT 2;
 CREATE INDEX IF NOT EXISTS idx_memories_tier ON memories (tier);
+-- 12.12.2026: memory_embedding_backfill (every 6 min) looks for rows without a
+-- vector; partial index keeps that a few pages instead of a full scan (0 rows normally).
+CREATE INDEX IF NOT EXISTS idx_memories_embedding_missing ON memories (created_at) WHERE embedding IS NULL;
 
 -- HNSW index on halfvec for faster ANN search (~50% smaller than full-vector index).
 -- qwen3-embedding-cpu outputs unit-norm 1024d vectors, so halfvec loses negligible
