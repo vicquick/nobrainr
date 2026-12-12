@@ -172,3 +172,68 @@ async def test_store_memory_never_fails_on_project_hints(monkeypatch: pytest.Mon
                                      metadata={"cwd": 123, "project": ["x"]})
     assert res["id"] == "m-1"
     assert seen["project_id"] == "p-bim"
+
+
+async def test_backfill_chunk_retries_deadlock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-12: the 81k-row single transaction deadlocked against the live
+    scheduler. Chunks run in their own short transaction and retry."""
+    import asyncio
+
+    import asyncpg
+
+    calls: list[str] = []
+    fail = {"n": 1}
+
+    class _Tx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Conn:
+        def transaction(self):
+            return _Tx()
+
+        async def execute(self, sql: str, *args):
+            calls.append(sql.split()[0])
+            if sql.startswith("UPDATE") and fail["n"]:
+                fail["n"] -= 1
+                raise asyncpg.exceptions.DeadlockDetectedError("deadlock detected")
+
+    async def no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    await P._apply_chunk(_Conn(), [("m1", "p1"), ("m2", "p1")])
+    assert calls.count("UPDATE") == 2  # first deadlocked, retry succeeded
+    assert calls.count("INSERT") == 2  # backup repeated inside the retried tx
+    assert calls[1] == "SELECT"  # rows locked in id order before the write
+
+
+async def test_backfill_chunk_gives_up_after_tries(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    import asyncpg
+
+    class _Tx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Conn:
+        def transaction(self):
+            return _Tx()
+
+        async def execute(self, sql: str, *args):
+            if sql.startswith("UPDATE"):
+                raise asyncpg.exceptions.DeadlockDetectedError("deadlock detected")
+
+    async def no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    with pytest.raises(asyncpg.exceptions.DeadlockDetectedError):
+        await P._apply_chunk(_Conn(), [("m1", "p1")], tries=3)

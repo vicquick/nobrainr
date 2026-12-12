@@ -275,7 +275,42 @@ async def filter_ids(project: str | None) -> list[str] | None:
 
 
 # ── backfill ──────────────────────────────────────────────────────────────────
-async def backfill(*, dry_run: bool = True, batch: int = 5000) -> dict[str, Any]:
+async def _apply_chunk(conn: Any, chunk: list[tuple[str, str]], *, tries: int = 5) -> None:
+    import asyncio
+
+    import asyncpg
+
+    ids = [c[0] for c in chunk]
+    pids = [c[1] for c in chunk]
+    for attempt in range(tries):
+        try:
+            async with conn.transaction():
+                await conn.execute("SET LOCAL lock_timeout = '5s'")
+                await conn.execute(
+                    "SELECT 1 FROM memories WHERE id = ANY($1::uuid[]) AND project_id IS NULL "
+                    "ORDER BY id FOR UPDATE",
+                    ids,
+                )
+                await conn.execute(
+                    "INSERT INTO projects_bak_backfill (memory_id, old_project_id) "
+                    "SELECT id, project_id FROM memories WHERE id = ANY($1::uuid[]) AND project_id IS NULL",
+                    ids,
+                )
+                await conn.execute(
+                    "UPDATE memories m SET project_id = u.pid FROM "
+                    "unnest($1::uuid[], $2::uuid[]) AS u(mid, pid) "
+                    "WHERE m.id = u.mid AND m.project_id IS NULL",
+                    ids, pids,
+                )
+            return
+        except (asyncpg.exceptions.DeadlockDetectedError,
+                asyncpg.exceptions.LockNotAvailableError):
+            if attempt == tries - 1:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
+
+
+async def backfill(*, dry_run: bool = True, batch: int = 5000, chunk_size: int = 500) -> dict[str, Any]:
     """Set project_id on existing memories that have none, using resolve().
 
     Rows that already carry a project_id are never touched. Before writing, the
@@ -314,25 +349,18 @@ async def backfill(*, dry_run: bool = True, batch: int = 5000) -> dict[str, Any]
                     updates.append((str(r["id"]), hit.id))
                     planned[hit.canonical] = planned.get(hit.canonical, 0) + 1
         if not dry_run and updates:
-            async with conn.transaction():
-                await conn.execute(
-                    "CREATE TABLE IF NOT EXISTS projects_bak_backfill "
-                    "(memory_id uuid, old_project_id uuid, run_at timestamptz DEFAULT now())"
-                )
-                ids = [u[0] for u in updates]
-                await conn.execute(
-                    "INSERT INTO projects_bak_backfill (memory_id, old_project_id) "
-                    "SELECT id, project_id FROM memories WHERE id = ANY($1::uuid[])",
-                    ids,
-                )
-                for i in range(0, len(updates), batch):
-                    chunk = updates[i:i + batch]
-                    await conn.execute(
-                        "UPDATE memories m SET project_id = u.pid FROM "
-                        "unnest($1::uuid[], $2::uuid[]) AS u(mid, pid) "
-                        "WHERE m.id = u.mid AND m.project_id IS NULL",
-                        [c[0] for c in chunk], [c[1] for c in chunk],
-                    )
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS projects_bak_backfill "
+                "(memory_id uuid, old_project_id uuid, run_at timestamptz DEFAULT now())"
+            )
+            # Small transactions in id order, retried on deadlock: the live
+            # scheduler writes memories at the same time (2026-12-12: one
+            # 81k-row transaction deadlocked at once). Each chunk backs up and
+            # updates its own rows; only rows still without project are touched.
+            updates.sort()
+            for i in range(0, len(updates), chunk_size):
+                chunk = updates[i:i + chunk_size]
+                await _apply_chunk(conn, chunk)
         after = {
             (r["canonical"] or "-"): r["n"]
             for r in await conn.fetch(
