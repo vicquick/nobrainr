@@ -122,9 +122,28 @@ def test_failed_remote_falls_back_local_when_gpu_idle(lease, monkeypatch):
         return False
 
     monkeypatch.setattr(llm, "_live_model_active", no_live)
+    monkeypatch.setattr(llm, "gpu_busy_now", no_live)  # no model generating right now
     out = asyncio.run(llm.ollama_chat("s", "u", {}, caller_kind="scheduler"))
     assert out == {"leg": "local"}
     assert calls == ["remote", "local"]
+
+
+def test_failed_remote_fails_while_other_model_generates(lease, monkeypatch):
+    """2026-12-12: qwen4 (not a gpu_yield model) generating = GPU not idle."""
+    calls = []
+    _idle_fallback_setup(monkeypatch, calls)
+
+    async def no_live():
+        return False
+
+    async def busy():
+        return True
+
+    monkeypatch.setattr(llm, "_live_model_active", no_live)
+    monkeypatch.setattr(llm, "gpu_busy_now", busy)
+    with pytest.raises(RuntimeError):
+        asyncio.run(llm.ollama_chat("s", "u", {}, caller_kind="scheduler"))
+    assert calls == ["remote"]
 
 
 def test_failed_remote_fails_while_live_model_busy(lease, monkeypatch):

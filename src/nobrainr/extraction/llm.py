@@ -50,6 +50,7 @@ import random
 import stat
 import time
 from contextlib import asynccontextmanager
+from collections.abc import Iterable
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
@@ -297,7 +298,6 @@ async def _poll_gpu_yield_once() -> None:
     global _gpu_yield_last_busy_ts
     if not settings.gpu_yield_models:
         return
-    yield_set = set(settings.gpu_yield_models)
     async with httpx.AsyncClient(timeout=_GPU_YIELD_PROBE_TIMEOUT_S) as client:
         try:
             resp = await client.get(f"{settings.llm_server_url}/running")
@@ -310,7 +310,7 @@ async def _poll_gpu_yield_once() -> None:
         except Exception as exc:
             _warn_gpu_yield_unavailable(exc)
             return
-        for model in yield_set & resident.keys():
+        for model in _watched_models(resident.keys()):
             url = _direct_slots_url(resident[model])
             if url is None:
                 _warn_gpu_yield_unavailable(
@@ -340,6 +340,54 @@ async def _poll_gpu_yield_once() -> None:
                     continue
                 _gpu_yield_last_busy_ts = time.monotonic()
                 break
+
+
+def _watched_models(resident: Iterable[str]) -> list[str]:
+    """Models whose activity means "the GPU is in use by someone else".
+
+    gpu_yield_models always; with gpu_yield_all_resident also every other
+    resident model except gpu_busy_ignore_models (embeddings, reranker)."""
+    resident = set(resident)
+    watched = set(settings.gpu_yield_models) & resident
+    if settings.gpu_yield_all_resident:
+        watched |= resident - set(settings.gpu_busy_ignore_models)
+    return sorted(watched)
+
+
+async def gpu_busy_now() -> bool:
+    """Instant check: is any watched resident model processing a real request?
+
+    Same probe filter as the poll loop (1-token heartbeats do not count).
+    Any error counts as busy — the caller then stays off the local GPU."""
+    try:
+        async with httpx.AsyncClient(timeout=_GPU_YIELD_PROBE_TIMEOUT_S) as client:
+            resp = await client.get(f"{settings.llm_server_url}/running")
+            resp.raise_for_status()
+            resident = {
+                m.get("model"): m.get("proxy")
+                for m in resp.json().get("running", [])
+                if m.get("state", "ready") == "ready"
+            }
+            for model in _watched_models(resident.keys()):
+                url = _direct_slots_url(resident[model])
+                if url is None:
+                    return True
+                try:
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                except httpx.ConnectError:
+                    continue
+                for slot in resp.json():
+                    if not slot.get("is_processing"):
+                        continue
+                    params = slot.get("params") or {}
+                    if (slot.get("n_prompt_tokens") or 0) <= 8 and (
+                            params.get("max_tokens") or 0) <= 2:
+                        continue
+                    return True
+        return False
+    except Exception:
+        return True
 
 
 # At most one nobrainr side call holds a local slot at a time, so the live app
@@ -633,6 +681,7 @@ async def _gpu_idle_for_batch() -> bool:
         settings.llm_batch_local_fallback_when_idle
         and not gpu_lease_held()
         and not await _live_model_active()
+        and not await gpu_busy_now()
     )
 
 
@@ -1086,6 +1135,9 @@ class _RuntimeGpuArbiter:
     async def gpu_idle_for_batch(self) -> bool:
         return await _gpu_idle_for_batch()
 
+    async def gpu_busy_now(self) -> bool:
+        return await gpu_busy_now()
+
     def split_prefers_remote(self, caller_kind: str) -> bool:
         return _split_prefers_remote(caller_kind)
 
@@ -1131,6 +1183,45 @@ class LLMGateway:
         else:
             await self._arbiter.wait_for_pause()
 
+        kwargs = dict(
+            model=model, temperature=temperature, num_ctx=num_ctx, timeout=timeout,
+            max_retries=max_retries, keep_alive=keep_alive, think=think,
+            caller_kind=caller_kind,
+        )
+        if caller_kind != "live":
+            return await self._route(system, user, schema, **kwargs)
+        # Live callers (search enhancements) get ONE deadline for the whole
+        # route, local + remote + any fallback. Before 2026-12-12 a local
+        # timeout fell through to an unbounded remote retry (or the reverse)
+        # and a 2.5 s enhancement held a GPU slot for ~80 s.
+        try:
+            return await asyncio.wait_for(
+                self._route(system, user, schema, **kwargs), timeout=timeout
+            )
+        except (asyncio.TimeoutError, TimeoutError) as exc:
+            raise LiveLLMSkipped(
+                f"live LLM deadline {timeout:.1f}s exceeded; retrieval without enhancement"
+            ) from exc
+
+    async def _gpu_busy(self) -> bool:
+        probe = getattr(self._arbiter, "gpu_busy_now", None)
+        return bool(probe and await probe())
+
+    async def _route(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        *,
+        model: str | None,
+        temperature: float,
+        num_ctx: int,
+        timeout: float,
+        max_retries: int,
+        keep_alive: str,
+        think: bool,
+        caller_kind: str,
+    ) -> dict:
         if not self._remote_enabled_fn():
             return await self._transport.complete_local(
                 system,
@@ -1166,6 +1257,12 @@ class LLMGateway:
             )
 
         if caller_kind != "live" and self._arbiter.lease_held():
+            local_call.close()
+            return await remote_call()
+
+        # Live call while another model (or another caller) is generating on
+        # the GPU: never queue behind it locally — remote, or skip on deadline.
+        if caller_kind == "live" and await self._gpu_busy():
             local_call.close()
             return await remote_call()
 

@@ -173,3 +173,81 @@ def test_json_salvage_handles_fences_js_keys_and_nl_decisions():
     strict = wrap_schema_strict(schema)
     assert strict["additionalProperties"] is False
     assert "additionalProperties" not in schema
+
+
+# ── 2026-12-12: live deadline + busy GPU, batch fallback needs an idle GPU ──
+
+
+class _BusyArbiter(_FakeArbiter):
+    def __init__(self, busy: bool, **kw):
+        super().__init__(**kw)
+        self.busy = busy
+
+    async def gpu_busy_now(self) -> bool:
+        return self.busy
+
+
+async def test_live_goes_remote_when_gpu_busy():
+    transport = _FakeTransport(local_result={"ok": "local"}, remote_result={"ok": "remote"})
+    gw = LLMGateway(transport=transport, arbiter=_BusyArbiter(True),
+                    remote_enabled_fn=lambda: True, remote_mode_fn=lambda: "split")
+    out = await gw.chat("sys", "usr", {}, caller_kind="live", timeout=2.5)
+    assert out == {"ok": "remote"}
+    assert transport.local_calls == 0
+
+
+async def test_live_stays_local_when_gpu_free():
+    transport = _FakeTransport(local_result={"ok": "local"}, remote_result={"ok": "remote"})
+    gw = LLMGateway(transport=transport, arbiter=_BusyArbiter(False),
+                    remote_enabled_fn=lambda: True, remote_mode_fn=lambda: "split")
+    out = await gw.chat("sys", "usr", {}, caller_kind="live", timeout=2.5)
+    assert out == {"ok": "local"}
+    assert transport.remote_calls == 0
+
+
+async def test_live_whole_route_has_one_deadline():
+    """Local times out, the remote fallback hangs: the caller still gets
+    LiveLLMSkipped at the deadline, never a minute-long tail."""
+    import asyncio
+    import time
+
+    class _Slow(_FakeTransport):
+        async def complete_local(self, *a, **k):
+            self.local_calls += 1
+            raise RuntimeError("local ReadTimeout")
+
+        async def complete_remote(self, *a, **k):
+            self.remote_calls += 1
+            await asyncio.sleep(30)
+            return {"ok": "late"}
+
+    transport = _Slow()
+    gw = LLMGateway(transport=transport, arbiter=_BusyArbiter(False),
+                    remote_enabled_fn=lambda: True, remote_mode_fn=lambda: "split")
+    t0 = time.monotonic()
+    with pytest.raises(LiveLLMSkipped):
+        await gw.chat("sys", "usr", {}, caller_kind="live", timeout=0.2)
+    assert time.monotonic() - t0 < 2
+    assert transport.remote_calls == 1
+
+
+async def test_live_deadline_also_without_remote():
+    import asyncio
+
+    class _Hang(_FakeTransport):
+        async def complete_local(self, *a, **k):
+            await asyncio.sleep(30)
+
+    gw = LLMGateway(transport=_Hang(), arbiter=_BusyArbiter(False),
+                    remote_enabled_fn=lambda: False)
+    with pytest.raises(LiveLLMSkipped):
+        await gw.chat("sys", "usr", {}, caller_kind="live", timeout=0.2)
+
+
+async def test_batch_deadline_unchanged():
+    """Scheduler calls keep their own (long) per-call timeouts — no wrapper."""
+    transport = _FakeTransport(local_result={"ok": "local"})
+    gw = LLMGateway(transport=transport, arbiter=_BusyArbiter(True),
+                    remote_enabled_fn=lambda: False)
+    out = await gw.chat("sys", "usr", {}, caller_kind="scheduler", timeout=0.0001)
+    assert out == {"ok": "local"}
