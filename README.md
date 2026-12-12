@@ -76,6 +76,20 @@ cd dashboard && npm install && npm run dev
 
 ## Connect your AI client
 
+### Zero-Dependency CLI (`nobrainr-cli`)
+
+No MCP client or virtualenv needed — one Python 3.10+ stdlib file, released as `nobrainr-cli.pyz`:
+
+```bash
+gh release download --repo vicquick/nobrainr --pattern install-cli.sh && bash install-cli.sh
+
+export NOBRAINR_URL="http://localhost:8420"
+nobrainr-cli search "deployment notes" --limit 5
+nobrainr-cli artifact-store --slug report --title "Report" --file ./report.html
+```
+
+Summary-first output by default (~90% fewer tokens than raw MCP JSON); pass `--json` for raw output. See [CLI Reference](docs/cli.md) and the [Agent Prompt Snippet](docs/agent-cli-prompt.md).
+
 Replace `<your-server>` with your nobrainr host IP or domain. For remote access, use a reverse proxy with TLS (see [Deployment — Security](docs/deployment.md#security)).
 
 <details>
