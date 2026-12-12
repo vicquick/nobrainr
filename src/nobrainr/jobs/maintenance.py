@@ -3,6 +3,8 @@
 import logging
 from datetime import datetime
 
+import numpy as np
+
 from nobrainr.config import settings
 from nobrainr.db import queries
 from nobrainr.db.pool import get_pool
@@ -1298,5 +1300,74 @@ async def memory_observability() -> dict:
         "concentration": dict(concentration) if concentration else {},
         "asi06": dict(asi06) if asi06 else {},
         "heart_metrics": dict(heart) if heart else {},
+        "ran_at": datetime.now().isoformat(),
+    }
+
+
+async def memory_embedding_backfill() -> dict:
+    """Embed memories stored without a vector (fast-lane writes, 12.12.2026).
+
+    msg_send stores an agent message even when the embedder misses its budget
+    (services.memory.store_memory_with_extraction(embed_budget_s=...)). This job
+    embeds those rows later from the same input the write would have used
+    (fts_context holds the situating prefix). Nothing is dropped: a failed row
+    keeps embedding NULL, metadata.embed_attempts counts the tries, and the
+    result reports how many are still pending. Not an "llm" job: embedding is
+    not chat, so the LLM pause does not hold it back.
+    """
+    from nobrainr.services.memory import build_embed_input
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, content, fts_context, category, tags
+            FROM memories
+            WHERE embedding IS NULL
+            ORDER BY created_at
+            LIMIT $1
+            """,
+            settings.memory_embedding_backfill_batch,
+        )
+
+    embedded = failed = 0
+    for row in rows:
+        text = build_embed_input(
+            row["content"], prefix=row["fts_context"], category=row["category"], tags=list(row["tags"] or []),
+        )
+        try:
+            vec = await embed_text(text)
+        except Exception as exc:
+            failed += 1
+            logger.warning("memory_embedding_backfill: %s failed: %s", row["id"], exc)
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE memories
+                    SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{embed_attempts}',
+                        to_jsonb(COALESCE((metadata->>'embed_attempts')::int, 0) + 1))
+                    WHERE id = $1
+                    """,
+                    row["id"],
+                )
+            continue
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE memories SET embedding = $2, embedding_model = $3 WHERE id = $1 AND embedding IS NULL",
+                row["id"],
+                np.array(vec, dtype=np.float32),
+                settings.embedding_model,
+            )
+        embedded += 1
+
+    async with pool.acquire() as conn:
+        pending = await conn.fetchval("SELECT count(*) FROM memories WHERE embedding IS NULL")
+    if pending:
+        logger.info("memory_embedding_backfill: embedded=%d failed=%d pending=%d", embedded, failed, pending)
+    return {
+        "status": "ok" if rows else "idle",
+        "embedded": embedded,
+        "failed": failed,
+        "pending": int(pending or 0),
         "ran_at": datetime.now().isoformat(),
     }

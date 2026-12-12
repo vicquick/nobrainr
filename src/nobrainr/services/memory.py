@@ -193,6 +193,22 @@ def _default_situating_prefix(
     return " ".join(parts)
 
 
+def build_embed_input(content: str, *, prefix: str | None, category: str | None, tags: list[str] | None) -> str:
+    """Embedding input for a memory: situating prefix, category, tags, then content.
+
+    Shared by the write path and memory_embedding_backfill so a deferred
+    embedding is identical to the one the write would have made.
+    """
+    parts = []
+    if prefix:
+        parts.append(prefix)
+    if category:
+        parts.append(category)
+    if tags:
+        parts.append(", ".join(tags))
+    return ". ".join(parts) + ". " + content if parts else content
+
+
 async def store_memory_with_extraction(
     content: str,
     *,
@@ -208,6 +224,7 @@ async def store_memory_with_extraction(
     contextual_prefix: str | None = None,
     event_ts: "datetime | None" = None,
     defer_extraction: bool = False,
+    embed_budget_s: float | None = None,
 ) -> dict:
     """Store a memory with embedding, write-path decision, and async entity extraction.
 
@@ -255,15 +272,19 @@ async def store_memory_with_extraction(
             tags=tags,
         )
 
-    embed_parts = []
-    if effective_prefix:
-        embed_parts.append(effective_prefix)
-    if category:
-        embed_parts.append(category)
-    if tags:
-        embed_parts.append(", ".join(tags))
-    embed_input = ". ".join(embed_parts) + ". " + content if embed_parts else content
-    embedding = await embed_text(embed_input)
+    embed_input = build_embed_input(content, prefix=effective_prefix, category=category, tags=tags)
+    if embed_budget_s is None:
+        embedding = await embed_text(embed_input)
+    else:
+        # Fast lane (agent messages, 12.12.2026): the write must never wait on a
+        # starved embedder. Past the budget the row is stored WITHOUT a vector —
+        # inbox/get/register find it by id/tags — and memory_embedding_backfill
+        # embeds it later from the same input (fts_context keeps the prefix).
+        try:
+            embedding = await asyncio.wait_for(embed_text(embed_input), timeout=embed_budget_s)
+        except Exception as exc:  # timeout, connection error, no vectors
+            logger.warning("embed deferred (%s) for fast-lane write: %s", type(exc).__name__, exc)
+            embedding = None
 
     # Fast-path for low-value auto-captured categories: skip the LLM
     # dedup classifier entirely. session-log auto-captures from claude-code
