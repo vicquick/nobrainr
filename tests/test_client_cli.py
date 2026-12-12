@@ -428,3 +428,16 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
         client_cli.main(["--version"])
     assert exc.value.code == 0
     assert client_cli.__version__ in capsys.readouterr().out
+
+
+def test_web_snippet_and_crawl_header(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def handler(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "web_search":
+            return {"results": [{"title": "T", "url": "https://u", "content": "snip text"}]}
+        return {"title": "Page", "url": args["url"], "markdown": "body"}
+
+    _mock_mcp(monkeypatch, handler)
+    assert client_cli.main(["web", "q"]) == 0
+    assert capsys.readouterr().out == "- T | https://u\n  snip text\n"
+    assert client_cli.main(["crawl", "https://p"]) == 0
+    assert capsys.readouterr().out == "# Page\nURL: https://p\n\nbody\n"

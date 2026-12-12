@@ -707,7 +707,8 @@ def _cmd_web(client: NobrainrClient, args: argparse.Namespace) -> int:
         for item in items:
             title = _one_line(item.get("title") or "", 80)
             url = item.get("url") or ""
-            lines.append(f"{title} | {url}")
+            snippet = _one_line(item.get("content") or item.get("snippet") or item.get("description") or "", 160)
+            lines.append(f"- {title} | {url}" + (f"\n  {snippet}" if snippet else ""))
         return "\n".join(lines)
 
     return _emit(res, args.json, fmt)
@@ -718,7 +719,9 @@ def _cmd_crawl(client: NobrainrClient, args: argparse.Namespace) -> int:
 
     def fmt(data: Any) -> str:
         if isinstance(data, dict):
-            md = str(data.get("markdown") or data.get("content") or "")
+            body = str(data.get("markdown") or data.get("content") or "")
+            head = f"# {data.get('title') or ''}\nURL: {data.get('url') or args.url}\n\n"
+            md = head + body
         else:
             md = str(data or "")
         if len(md) > args.max_chars:
