@@ -14,7 +14,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -44,6 +44,8 @@ jobs:
   release:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,7 +62,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          cp scripts/install-cli.sh dist/install-cli.sh
           notes="Standalone nobrainr CLI ${TAG#cli-v} — one file, Python >= 3.10 stdlib only.
 
           Install: \`gh release download $TAG --repo ${{ github.repository }} --pattern install-cli.sh && bash install-cli.sh --version $TAG\`

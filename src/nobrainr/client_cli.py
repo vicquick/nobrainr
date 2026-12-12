@@ -10,6 +10,7 @@ Environment variables:
     NOBRAINR_MACHINE  Source machine identifier (default: socket.gethostname())
     NOBRAINR_TIMEOUT  HTTP timeout in seconds (default: 30)
     NOBRAINR_AGENT    Default agent name for ``inbox``/``send``/``presence``/``wait``
+    Exit codes: 0 ok, 1 server/tool/validation error, 2 usage, 3 ``wait`` timed out.
     NOBRAINR_CONFIG   Optional KEY=VALUE file with the variables above
                       (default: ~/.config/nobrainr/cli.env). Real environment wins.
 """
@@ -19,9 +20,11 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import os
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,6 +68,22 @@ class NobrainrError(RuntimeError):
     """Raised when a nobrainr server call or local validation fails."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: the Authorization header must never travel to another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"redirect to {newurl} refused (set NOBRAINR_URL to the final URL)", headers, fp
+        )
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _urlopen(req: urllib.request.Request, timeout: float) -> Any:
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _csv(value: str | None) -> list[str] | None:
     if not value:
         return None
@@ -105,7 +124,17 @@ def _parse_mcp_body(raw: bytes, content_type: str) -> dict[str, Any]:
     return parsed
 
 
+def _check_tool_error(result: Any) -> Any:
+    """nobrainr tools report refusals as a normal result {"error": "..."}: treat as failure."""
+    if isinstance(result, dict) and result.get("error"):
+        err = result["error"]
+        raise NobrainrError(f"Tool refused: {err if isinstance(err, str) else json.dumps(err)}")
+    return result
+
+
 def _unwrap_mcp_result(payload: dict[str, Any]) -> Any:
+    if not payload:
+        raise NobrainrError("Empty response from server (no JSON-RPC result)")
     if "error" in payload and payload["error"]:
         err = payload["error"]
         if isinstance(err, dict):
@@ -184,14 +213,20 @@ class NobrainrClient:
         )
         want_id = payload.get("id")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _urlopen(req, timeout=self.timeout) as resp:
                 ctype = resp.headers.get("Content-Type", "")
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 if want_id is None:
                     return {}, resp_headers
                 if "text/event-stream" in ctype:
                     # Stop at the first JSON-RPC answer for our id: proxies keep the stream open.
+                    # Keep-alive pings reset the socket timeout, so enforce the total deadline here.
+                    deadline = time.monotonic() + self.timeout
                     for raw_line in resp:
+                        if time.monotonic() > deadline:
+                            raise NobrainrError(
+                                f"Request timed out after {self.timeout:.0f}s calling {label} (stream kept alive)"
+                            )
                         line = raw_line.decode("utf-8", errors="replace").strip()
                         if not line.startswith("data:"):
                             continue
@@ -201,8 +236,15 @@ class NobrainrClient:
                             continue
                         if isinstance(msg, dict) and msg.get("id") == want_id:
                             return msg, resp_headers
-                    return {}, resp_headers
-                return _parse_mcp_body(resp.read(), ctype), resp_headers
+                    raise NobrainrError(f"Stream ended without an answer for request {want_id} ({label})")
+                body = _parse_mcp_body(resp.read(), ctype)
+                if not body:
+                    raise NobrainrError(f"Empty response body ({label})")
+                if body.get("id") != want_id:
+                    raise NobrainrError(
+                        f"Answer id {body.get('id')!r} does not match request id {want_id!r} ({label})"
+                    )
+                return body, resp_headers
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace").strip()
             raise NobrainrError(f"HTTP {exc.code} calling {label}: {detail[:300]}") from exc
@@ -262,7 +304,7 @@ class NobrainrClient:
             },
             name,
         )
-        return _unwrap_mcp_result(payload)
+        return _check_tool_error(_unwrap_mcp_result(payload))
 
     def list_tools(self) -> list[dict[str, Any]]:
         res = self.request("tools/list")
@@ -327,7 +369,7 @@ def _items(data: Any, *keys: str) -> list[Any]:
 
 
 def _parse_kv(pairs: list[str]) -> dict[str, Any]:
-    """key=value, key:int=5, key:float=0.5, key:bool=true, key:list=a,b, key:json={...}."""
+    """key=value, key:int=5, key:float=0.5, key:bool=true, key:list=a,b, key:json={...}; key= is omitted."""
     out: dict[str, Any] = {}
     for pair in pairs:
         if "=" not in pair:
@@ -336,6 +378,8 @@ def _parse_kv(pairs: list[str]) -> dict[str, Any]:
         key, _, typ = key.partition(":")
         if not key:
             raise NobrainrError(f"Empty key in {pair!r}")
+        if raw == "":
+            continue  # key= means "not set"; send nothing rather than an empty string
         if typ in ("", "str"):
             val: Any = raw
         elif typ == "int":
@@ -663,7 +707,7 @@ def _cmd_handoff_create(client: NobrainrClient, args: argparse.Namespace) -> int
             "task_summary": args.summary,
             "status": args.status,
             "next_steps": args.next_step,
-            "blockers": args.blocker,
+            "blockers": args.blocker or None,
             "source_machine": _default_machine(args.machine),
         },
     )
@@ -793,26 +837,34 @@ def _cmd_agents(client: NobrainrClient, args: argparse.Namespace) -> int:
     return _emit(res, args.json, fmt)
 
 
+WAIT_SLICE_S = 50  # server-side ceiling per msg_wait call
+
+
 def _cmd_wait(client: NobrainrClient, args: argparse.Namespace) -> int:
-    client.timeout = max(client.timeout, args.timeout_s + 15)
-    res = client.call_tool(
-        "msg_wait", {"agent": _default_agent(args.agent, "wait"), "timeout_s": args.timeout_s}
-    )
+    agent = _default_agent(args.agent, "wait")
+    client.timeout = max(client.timeout, WAIT_SLICE_S + 15)
+    deadline = time.monotonic() + max(1, args.timeout_s)
+    res: Any = {"timed_out": True, "waited_s": 0}
+    while True:
+        left = deadline - time.monotonic()
+        slice_s = max(1, min(WAIT_SLICE_S, math.ceil(left)))
+        res = client.call_tool("msg_wait", {"agent": agent, "timeout_s": slice_s})
+        if not (isinstance(res, dict) and res.get("timed_out")):
+            break
+        if time.monotonic() >= deadline:
+            break
 
     def fmt(data: Any) -> str:
-        items = _items(data, "messages")
-        if not items and isinstance(data, dict) and (data.get("memory_id") or data.get("id")):
-            items = [data]
-        if not items:
+        msg = data.get("message") if isinstance(data, dict) else None
+        if not isinstance(msg, dict):
             return "(no message within timeout)"
-        return "\n".join(
-            f"{m.get('memory_id') or m.get('id') or '?'} | from={m.get('from') or m.get('from_agent') or '?'} | "
-            f"{_one_line(m.get('subject') or m.get('summary') or '', 120)}"
-            for m in items
-            if isinstance(m, dict)
+        return (
+            f"{msg.get('memory_id') or msg.get('id') or '?'} | from={msg.get('from') or msg.get('from_agent') or '?'} | "
+            f"{_one_line(msg.get('subject') or msg.get('summary') or '', 120)}"
         )
 
-    return _emit(res, args.json, fmt)
+    rc = _emit(res, args.json, fmt)
+    return 3 if isinstance(res, dict) and res.get("timed_out") else rc
 
 
 def _cmd_crawl_store(client: NobrainrClient, args: argparse.Namespace) -> int:
@@ -1037,8 +1089,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("handoff-create", help="Create a session handoff record")
     p.add_argument("--summary", required=True, help="Task summary")
     p.add_argument("--status", required=True, help="Current status")
-    p.add_argument("--next-step", required=True, help="Recommended next step")
-    p.add_argument("--blocker", help="Optional blocker description")
+    p.add_argument("--next-step", required=True, action="append", help="Next step (repeatable)")
+    p.add_argument("--blocker", action="append", help="Blocker (repeatable)")
     p.add_argument("--machine", help="Source machine")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
     p.set_defaults(func=_cmd_handoff_create)
@@ -1090,7 +1142,10 @@ def build_parser() -> argparse.ArgumentParser:
     # wait
     p = sub.add_parser("wait", help="Block until a message for the agent arrives (msg_wait)")
     p.add_argument("agent", nargs="?", help="Agent name (default: $NOBRAINR_AGENT)")
-    p.add_argument("--timeout-s", type=int, default=300, help="Max wait in seconds (default: 300)")
+    p.add_argument(
+        "--timeout-s", type=int, default=300,
+        help="Max total wait in seconds, polled in 50 s slices (default: 300). Exit 3 on timeout.",
+    )
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
     p.set_defaults(func=_cmd_wait)
 

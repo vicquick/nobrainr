@@ -77,7 +77,7 @@ def _mock_mcp(
             return _FakeResponse(body, content_type="text/event-stream")
         return _FakeResponse(json.dumps(envelope).encode("utf-8"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(client_cli, "_urlopen", fake_urlopen)
     return calls
 
 
@@ -232,7 +232,7 @@ def test_artifact_store_file_and_get_out(
 
 
 def test_handoff_web_and_crawl(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    _mock_mcp(
+    calls = _mock_mcp(
         monkeypatch,
         lambda tool, args: (
             {"id": "h-1"}
@@ -244,7 +244,10 @@ def test_handoff_web_and_crawl(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
             else {"markdown": "# Heading\n" + ("x" * 200)}
         ),
     )
-    assert client_cli.main(["handoff-create", "--summary", "S", "--status", "in_progress", "--next-step", "Finish"]) == 0
+    assert client_cli.main([
+        "handoff-create", "--summary", "S", "--status", "in_progress", "--next-step", "Finish", "--next-step", "Ship",
+    ]) == 0
+    assert calls[-1]["args"]["next_steps"] == ["Finish", "Ship"]
     assert "handoff created h-1" in capsys.readouterr().out
 
     assert client_cli.main(["handoff-pickup", "--limit", "3"]) == 0
@@ -262,7 +265,7 @@ def test_http_error_returns_nonzero(monkeypatch: pytest.MonkeyPatch, capsys: pyt
     def fail_urlopen(req: urllib.request.Request, timeout: float = 30.0) -> Any:
         raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, io.BytesIO(b"upstream down"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", fail_urlopen)
+    monkeypatch.setattr(client_cli, "_urlopen", fail_urlopen)
     rc = client_cli.main(["search", "anything"])
     assert rc == 1
     assert "HTTP 502" in capsys.readouterr().err
@@ -441,3 +444,91 @@ def test_web_snippet_and_crawl_header(monkeypatch: pytest.MonkeyPatch, capsys: p
     assert capsys.readouterr().out == "- T | https://u\n  snip text\n"
     assert client_cli.main(["crawl", "https://p"]) == 0
     assert capsys.readouterr().out == "# Page\nURL: https://p\n\nbody\n"
+
+
+def _raw_server(monkeypatch: pytest.MonkeyPatch, body: bytes, ctype: str = "application/json") -> None:
+    """Server that answers initialize normally and every tools/call with a fixed raw body."""
+
+    def fake(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+        payload = json.loads(req.data.decode("utf-8"))
+        if payload.get("method") == "initialize":
+            return _FakeResponse(json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {}}).encode())
+        if payload.get("method") == "notifications/initialized":
+            return _FakeResponse(b"")
+        return _FakeResponse(body, content_type=ctype)
+
+    monkeypatch.setattr(client_cli, "_urlopen", fake)
+
+
+def test_tool_error_dict_is_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _mock_mcp(monkeypatch, lambda tool, args: {"error": "message refused, nothing stored or sent: empty"})
+    assert client_cli.main(["send", "--from", "a", "--to", "b", "--subject", "S", "--body", "B"]) == 1
+    assert "Tool refused: message refused" in capsys.readouterr().err
+    _mock_mcp(monkeypatch, lambda tool, args: {"error": "since is not ISO-8601"})
+    assert client_cli.main(["inbox", "a", "--since", "gestern"]) == 1
+    assert "since is not ISO-8601" in capsys.readouterr().err
+
+
+def test_falsy_error_field_is_not_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _mock_mcp(monkeypatch, lambda tool, args: {"markdown": "ok", "error": None})
+    assert client_cli.main(["crawl", "https://x"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("body", "ctype", "needle"),
+    [
+        (b"", "application/json", "Empty response"),
+        (json.dumps({"jsonrpc": "2.0", "id": 999, "result": {}}).encode(), "application/json", "does not match"),
+        (b"event: message\ndata: " + json.dumps({"jsonrpc": "2.0", "id": 999, "result": {}}).encode() + b"\n\n",
+         "text/event-stream", "Stream ended without an answer"),
+        (b"event: ping\n\n", "text/event-stream", "Stream ended without an answer"),
+    ],
+)
+def test_missing_or_foreign_answer_id_is_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], body: bytes, ctype: str, needle: str
+) -> None:
+    _raw_server(monkeypatch, body, ctype)
+    assert client_cli.main(["search", "x"]) == 1
+    assert needle in capsys.readouterr().err
+
+
+def test_wait_polls_in_slices_until_message(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    answers = [
+        {"timed_out": True, "waited_s": 50},
+        {"timed_out": False, "message": {"memory_id": "m-5", "from": "b", "subject": "Hallo"}},
+    ]
+    calls = _mock_mcp(monkeypatch, lambda tool, args: answers.pop(0))
+    assert client_cli.main(["wait", "a", "--timeout-s", "120"]) == 0
+    assert [c["args"]["timeout_s"] for c in calls] == [50, 50]
+    assert "m-5 | from=b | Hallo" in capsys.readouterr().out
+
+
+def test_wait_timeout_exit_3(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    clock = iter([0.0, 0.0, 30.0, 30.0, 61.0])
+    monkeypatch.setattr(client_cli.time, "monotonic", lambda: next(clock))
+    calls = _mock_mcp(monkeypatch, lambda tool, args: {"timed_out": True, "waited_s": args["timeout_s"]})
+    assert client_cli.main(["wait", "a", "--timeout-s", "60"]) == 3
+    assert [c["args"]["timeout_s"] for c in calls] == [50, 30]
+    assert "(no message within timeout)" in capsys.readouterr().out
+
+
+def test_call_omits_empty_values(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: {"ok": True})
+    assert client_cli.main(["call", "agent_presence", "agent=a", "status=", "task=", "limit:int="]) == 0
+    assert calls[-1]["args"] == {"agent": "a"}
+
+
+def test_redirect_is_refused() -> None:
+    handler = client_cli._NoRedirect()
+    req = urllib.request.Request("http://srv/mcp", headers={"Authorization": "Bearer x"})
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        handler.redirect_request(req, None, 302, "Found", {}, "http://evil/mcp")
+    assert "refused" in str(exc.value)
+
+
+def test_sse_keepalive_cannot_extend_timeout(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ticks = iter([0.0] + [100.0] * 50)
+    _raw_server(monkeypatch, b": ping\n\n: ping\n\n: ping\n\n", "text/event-stream")
+    monkeypatch.setattr(client_cli.time, "monotonic", lambda: next(ticks))
+    assert client_cli.main(["--timeout", "30", "search", "x"]) == 1
+    assert "stream kept alive" in capsys.readouterr().err

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the standalone ``nobrainr-cli.pyz`` (stdlib-only zipapp) plus SHA256SUMS.
+"""Build the standalone ``nobrainr-cli.pyz`` (stdlib-only zipapp), install-cli.sh and SHA256SUMS.
 
 Usage:
     python scripts/build_cli_pyz.py [--out dist] [--tag cli-vX.Y.Z]
@@ -61,9 +61,15 @@ def main() -> int:
         zipapp.create_archive(stage, target, interpreter="/usr/bin/env python3", compressed=True)
     target.chmod(0o755)
 
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    (out / "SHA256SUMS").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
-    print(f"built {target} v{version} sha256={digest}")
+    installer = out / "install-cli.sh"
+    shutil.copyfile(ROOT / "scripts" / "install-cli.sh", installer)
+    installer.chmod(0o755)
+    sums = []
+    for f in (target, installer):
+        sums.append(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}")
+    (out / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    print(f"built {target} v{version}")
+    print("\n".join(sums))
     return 0
 
 

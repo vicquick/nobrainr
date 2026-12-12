@@ -9,7 +9,8 @@
 #   --url/--agent  write ~/.config/nobrainr/cli.env with NOBRAINR_URL / NOBRAINR_AGENT (only if the file does not exist)
 #
 # Download uses `gh release download` when gh is available, otherwise curl against the public release URL.
-# The checksum from SHA256SUMS is always verified before the file is installed.
+# The checksum from SHA256SUMS is always verified before the file is installed. SHA256SUMS comes from the same
+# release, so it protects against broken/partial downloads, not against a compromised release.
 set -euo pipefail
 
 REPO="vicquick/nobrainr"
@@ -51,7 +52,7 @@ else
     if command -v gh >/dev/null; then
       TAG="$(gh release list --repo "$REPO" --limit 50 --json tagName --jq '[.[].tagName | select(startswith("cli-v"))][0] // ""')"
     else
-      TAG="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=50" \
+      TAG="$(curl --proto =https -fsSL "https://api.github.com/repos/$REPO/releases?per_page=50" \
         | python3 -c 'import json,sys; t=[r["tag_name"] for r in json.load(sys.stdin) if r["tag_name"].startswith("cli-v")]; print(t[0] if t else "")')"
     fi
   fi
@@ -60,13 +61,13 @@ else
     gh release download "$TAG" --repo "$REPO" --pattern 'nobrainr-cli.pyz' --pattern 'SHA256SUMS' --dir "$WORK"
   else
     for f in nobrainr-cli.pyz SHA256SUMS; do
-      curl -fsSL -o "$WORK/$f" "https://github.com/$REPO/releases/download/$TAG/$f"
+      curl --proto =https -fsSL -o "$WORK/$f" "https://github.com/$REPO/releases/download/$TAG/$f"
     done
   fi
 fi
 
 if [ -f "$WORK/SHA256SUMS" ]; then
-  (cd "$WORK" && sha256sum -c --status SHA256SUMS) || { echo "checksum mismatch — not installed" >&2; exit 1; }
+  (cd "$WORK" && sha256sum -c --status --ignore-missing SHA256SUMS && grep -q " nobrainr-cli.pyz$" SHA256SUMS) || { echo "checksum mismatch — not installed" >&2; exit 1; }
   echo "checksum ok"
 elif [ -z "$FROM_FILE" ]; then
   echo "SHA256SUMS missing in release $TAG — not installed" >&2; exit 1
