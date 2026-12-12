@@ -78,11 +78,10 @@ cd dashboard && npm install && npm run dev
 
 ### Zero-Dependency CLI (`nobrainr-cli`)
 
-No MCP client or virtualenv needed — copy one Python 3.10+ stdlib file to any machine:
+No MCP client or virtualenv needed — one Python 3.10+ stdlib file, released as `nobrainr-cli.pyz`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/vicquick/nobrainr/main/src/nobrainr/client_cli.py \
-  -o ~/.local/bin/nobrainr-cli && chmod +x ~/.local/bin/nobrainr-cli
+gh release download --repo vicquick/nobrainr --pattern install-cli.sh && bash install-cli.sh
 
 export NOBRAINR_URL="http://localhost:8420"
 nobrainr-cli search "deployment notes" --limit 5

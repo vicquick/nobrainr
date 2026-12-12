@@ -15,12 +15,15 @@ from nobrainr import client_cli
 
 
 class _FakeResponse:
-    def __init__(self, body: bytes, content_type: str = "application/json") -> None:
+    def __init__(self, body: bytes, content_type: str = "application/json", extra: dict[str, str] | None = None) -> None:
         self._body = body
-        self.headers = {"Content-Type": content_type}
+        self.headers = {"Content-Type": content_type, **(extra or {})}
 
     def read(self) -> bytes:
         return self._body
+
+    def __iter__(self) -> Any:
+        return iter(self._body.splitlines(keepends=True))
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -29,14 +32,36 @@ class _FakeResponse:
         return None
 
 
-def _mock_mcp(monkeypatch: pytest.MonkeyPatch, handler: Any, *, sse: bool = False) -> list[dict[str, Any]]:
+@pytest.fixture(autouse=True)
+def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Never read the developer's real ~/.config/nobrainr/cli.env or NOBRAINR_* variables."""
+    for key in client_cli.CONFIG_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NOBRAINR_CONFIG", str(tmp_path / "absent.env"))
+
+
+def _mock_mcp(
+    monkeypatch: pytest.MonkeyPatch, handler: Any, *, sse: bool = False, session: str | None = None
+) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
     def fake_urlopen(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
         payload = json.loads(req.data.decode("utf-8"))
+        headers = dict(req.header_items())
+        method = payload.get("method")
+        if method == "initialize":
+            extra = {"Mcp-Session-Id": session} if session else {}
+            body = json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {"protocolVersion": "2025-03-26"}})
+            return _FakeResponse(body.encode("utf-8"), extra=extra)
+        if method == "notifications/initialized":
+            return _FakeResponse(b"")
+        if method == "tools/list":
+            result = handler("__tools__", {})
+            envelope = {"jsonrpc": "2.0", "id": payload["id"], "result": result}
+            return _FakeResponse(json.dumps(envelope).encode("utf-8"))
         tool = payload["params"]["name"]
         args = payload["params"]["arguments"]
-        calls.append({"url": req.full_url, "headers": dict(req.header_items()), "tool": tool, "args": args})
+        calls.append({"url": req.full_url, "headers": headers, "tool": tool, "args": args})
         result = handler(tool, args)
         envelope = {
             "jsonrpc": "2.0",
@@ -44,7 +69,11 @@ def _mock_mcp(monkeypatch: pytest.MonkeyPatch, handler: Any, *, sse: bool = Fals
             "result": {"content": [{"type": "text", "text": json.dumps(result)}]},
         }
         if sse:
-            body = f"event: message\ndata: {json.dumps(envelope)}\n\n".encode("utf-8")
+            noise = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}
+            body = (
+                f"event: message\ndata: {json.dumps(noise)}\n\n"
+                f"event: message\ndata: {json.dumps(envelope)}\n\n"
+            ).encode("utf-8")
             return _FakeResponse(body, content_type="text/event-stream")
         return _FakeResponse(json.dumps(envelope).encode("utf-8"))
 
@@ -237,3 +266,165 @@ def test_http_error_returns_nonzero(monkeypatch: pytest.MonkeyPatch, capsys: pyt
     rc = client_cli.main(["search", "anything"])
     assert rc == 1
     assert "HTTP 502" in capsys.readouterr().err
+
+
+def test_session_handshake_header_is_sent(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: [], session="sess-42", sse=True)
+    assert client_cli.main(["--url", "http://proxy:1", "search", "x"]) == 0
+    hdrs = {k.lower(): v for k, v in calls[-1]["headers"].items()}
+    assert hdrs.get("mcp-session-id") == "sess-42"
+    assert calls[-1]["url"] == "http://proxy:1/mcp"
+
+
+def test_positional_url_does_not_replace_server_url(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: {"markdown": "# hi"})
+    assert client_cli.main(["--url", "http://srv:8420", "crawl", "https://example.org/page"]) == 0
+    assert calls[-1]["url"] == "http://srv:8420/mcp"
+    assert calls[-1]["args"]["url"] == "https://example.org/page"
+    assert client_cli.main(["--url", "http://srv:8420", "crawl-store", "https://example.org/b", "--tags", "a,b"]) == 0
+    assert calls[-1]["url"] == "http://srv:8420/mcp"
+    assert calls[-1]["tool"] == "crawl_and_store"
+    assert calls[-1]["args"]["tags"] == ["a", "b"]
+
+
+def test_config_file_fills_unset_env_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cfg = tmp_path / "cli.env"
+    cfg.write_text(
+        "# comment\nexport NOBRAINR_URL=http://cfg:1\nNOBRAINR_AGENT='agent-x'\nOTHER=ignored\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NOBRAINR_AGENT", "from-env")
+    assert client_cli.load_config(str(cfg)) == cfg
+    import os
+
+    assert os.environ["NOBRAINR_URL"] == "http://cfg:1"
+    assert os.environ["NOBRAINR_AGENT"] == "from-env"
+    assert "OTHER" not in os.environ
+
+
+def test_inbox_fields_since_thread_and_default_agent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _mock_mcp(
+        monkeypatch,
+        lambda tool, args: {
+            "agent": args["agent"],
+            "messages": [
+                {
+                    "memory_id": "01a-mid",
+                    "from": "agent-b",
+                    "summary": "[b→a] Betreff",
+                    "created_at": "2026-12-12T08:43:00+00:00",
+                }
+            ],
+        },
+    )
+    monkeypatch.setenv("NOBRAINR_AGENT", "agent-a")
+    assert client_cli.main(["inbox", "--since", "2026-12-12T00:00:00Z", "--thread", "t-1"]) == 0
+    out = capsys.readouterr().out
+    assert "2026-12-12 08:43 | 01a-mid | from=agent-b | [b→a] Betreff" in out
+    assert calls[-1]["args"] == {
+        "agent": "agent-a",
+        "limit": 20,
+        "since": "2026-12-12T00:00:00Z",
+        "thread_id": "t-1",
+    }
+
+
+def test_inbox_without_agent_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _mock_mcp(monkeypatch, lambda tool, args: [])
+    assert client_cli.main(["inbox"]) == 1
+    assert "NOBRAINR_AGENT" in capsys.readouterr().err
+
+
+def test_send_thread_and_reply(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls = _mock_mcp(monkeypatch, lambda tool, args: {"memory_id": "m-9", "sent": True})
+    monkeypatch.setenv("NOBRAINR_AGENT", "agent-a")
+    rc = client_cli.main([
+        "send", "--to", "agent-b", "--subject", "S", "--body", "B", "--reply-to", "r-1", "--thread-id", "t-1",
+    ])
+    assert rc == 0
+    args = calls[-1]["args"]
+    assert args["from_agent"] == "agent-a"
+    assert args["to"] == "agent-b"
+    assert args["reply_to"] == "r-1"
+    assert args["thread_id"] == "t-1"
+
+
+def test_decision_search_passes_scope_and_limit(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _mock_mcp(
+        monkeypatch, lambda tool, args: {"decisions": [{"id": "d-1", "summary": "Decision: X"}], "count": 1}
+    )
+    assert client_cli.main(["decision-search", "pins", "--scope", "fleet-ops/abbilder", "--limit", "3"]) == 0
+    assert calls[-1]["args"] == {"query": "pins", "scope": "fleet-ops/abbilder", "limit": 3}
+    assert "d-1 | Decision: X" in capsys.readouterr().out
+
+
+def test_store_reports_memory_id_and_queue(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _mock_mcp(monkeypatch, lambda tool, args: {"status": "queued", "queue_id": "q-7"})
+    assert client_cli.main([
+        "error-store", "--signature", "S", "--root-cause", "R", "--fix", "F", "--prevention", "P",
+    ]) == 0
+    assert "error stored q-7 (queued)" in capsys.readouterr().out
+
+
+def test_brief_presence_agents_wait_update(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def handler(tool: str, args: dict[str, Any]) -> Any:
+        return {
+            "session_brief": {"cards": [{"title": "Card A", "brief": "x" * 50, "published_accuracy": 0.9}]},
+            "agent_presence": {"active": [{"agent": "agent-b", "machine": "host-1", "task": "zug"}]},
+            "agents_active": {"agents": [{"agent": "agent-c", "machine": "host-1", "status": "active"}]},
+            "msg_wait": {"messages": []},
+            "memory_update": {"id": "m-1", "status": "updated"},
+        }[tool]
+
+    calls = _mock_mcp(monkeypatch, handler)
+    monkeypatch.setenv("NOBRAINR_AGENT", "agent-a")
+    monkeypatch.setenv("NOBRAINR_MACHINE", "host-1")
+    assert client_cli.main(["brief", "trivy", "--max-chars", "10"]) == 0
+    assert "## Card A acc=0.90" in capsys.readouterr().out
+    assert client_cli.main(["presence", "--task", "cli"]) == 0
+    assert calls[-1]["args"] == {"agent": "agent-a", "machine": "host-1", "task": "cli"}
+    assert "agent-b@host-1" in capsys.readouterr().out
+    assert client_cli.main(["agents"]) == 0
+    assert "agent-c@host-1 | active" in capsys.readouterr().out
+    assert client_cli.main(["wait", "--timeout-s", "1"]) == 0
+    assert "(no message within timeout)" in capsys.readouterr().out
+    assert client_cli.main(["update", "m-1", "--summary", "neu", "--tags", "a"]) == 0
+    assert calls[-1]["args"] == {"memory_id": "m-1", "summary": "neu", "tags": ["a"]}
+
+
+def test_call_typed_params_and_tools(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def handler(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "__tools__":
+            return {
+                "tools": [
+                    {"name": "msg_inbox", "inputSchema": {"properties": {"agent": {}, "since": {}}, "required": ["agent"]}},
+                    {"name": "memory_get", "inputSchema": {"properties": {"memory_id": {}}}},
+                ]
+            }
+        return {"ok": True, "echo": args}
+
+    calls = _mock_mcp(monkeypatch, handler)
+    rc = client_cli.main([
+        "call", "decision_search", "query=pins", "limit:int=3", "tags:list=a,b", "hybrid:bool=yes", 'meta:json={"k":1}',
+    ])
+    assert rc == 0
+    assert calls[-1]["args"] == {"query": "pins", "limit": 3, "tags": ["a", "b"], "hybrid": True, "meta": {"k": 1}}
+    capsys.readouterr()
+    assert client_cli.main(["tools", "msg"]) == 0
+    assert capsys.readouterr().out.strip() == "msg_inbox: agent* since"
+    assert client_cli.main(["call", "memory_get", "broken"]) == 1
+
+
+def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        client_cli.main(["--version"])
+    assert exc.value.code == 0
+    assert client_cli.__version__ in capsys.readouterr().out

@@ -9,6 +9,9 @@ Environment variables:
     NOBRAINR_API_KEY  Optional Bearer token for authenticated deployments
     NOBRAINR_MACHINE  Source machine identifier (default: socket.gethostname())
     NOBRAINR_TIMEOUT  HTTP timeout in seconds (default: 30)
+    NOBRAINR_AGENT    Default agent name for ``inbox``/``send``/``presence``/``wait``
+    NOBRAINR_CONFIG   Optional KEY=VALUE file with the variables above
+                      (default: ~/.config/nobrainr/cli.env). Real environment wins.
 """
 
 from __future__ import annotations
@@ -27,6 +30,35 @@ from typing import Any
 
 DEFAULT_URL = "http://localhost:8420"
 DEFAULT_TIMEOUT = 30.0
+__version__ = "0.3.0"
+CONFIG_KEYS = (
+    "NOBRAINR_URL",
+    "NOBRAINR_API_KEY",
+    "NOBRAINR_MACHINE",
+    "NOBRAINR_TIMEOUT",
+    "NOBRAINR_AGENT",
+)
+
+
+def load_config(path: str | None = None) -> Path | None:
+    """Fill unset NOBRAINR_* variables from a KEY=VALUE file. Returns the file used."""
+    cfg = Path(
+        path
+        or os.environ.get("NOBRAINR_CONFIG")
+        or Path.home() / ".config" / "nobrainr" / "cli.env"
+    ).expanduser()
+    if not cfg.is_file():
+        return None
+    for raw_line in cfg.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip().strip('"').strip("'")
+        if key in CONFIG_KEYS and not os.environ.get(key):
+            os.environ[key] = value
+    return cfg
 
 
 class NobrainrError(RuntimeError):
@@ -127,48 +159,116 @@ class NobrainrClient:
             else float(os.environ.get("NOBRAINR_TIMEOUT") or DEFAULT_TIMEOUT)
         )
         self._req_id = 0
+        self._session_id: str | None = None
+        self._initialized = False
 
     def _headers(self, accept: str = "application/json, text/event-stream") -> dict[str, str]:
         headers = {
             "Content-Type": "application/json",
             "Accept": accept,
-            "User-Agent": "nobrainr-cli/0.2",
+            "User-Agent": f"nobrainr-cli/{__version__}",
         }
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
-    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
-        self._req_id += 1
-        clean_args = {k: v for k, v in (arguments or {}).items() if v is not None}
-        body = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": self._req_id,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": clean_args},
-            }
-        ).encode("utf-8")
+    def _post(self, payload: dict[str, Any], label: str) -> tuple[dict[str, Any], dict[str, str]]:
+        headers = self._headers()
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
         req = urllib.request.Request(
             f"{self.base_url}/mcp",
-            data=body,
-            headers=self._headers(),
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
             method="POST",
         )
+        want_id = payload.get("id")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
                 ctype = resp.headers.get("Content-Type", "")
+                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                if want_id is None:
+                    return {}, resp_headers
+                if "text/event-stream" in ctype:
+                    # Stop at the first JSON-RPC answer for our id: proxies keep the stream open.
+                    for raw_line in resp:
+                        line = raw_line.decode("utf-8", errors="replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            msg = json.loads(line[5:].strip())
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(msg, dict) and msg.get("id") == want_id:
+                            return msg, resp_headers
+                    return {}, resp_headers
+                return _parse_mcp_body(resp.read(), ctype), resp_headers
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace").strip()
-            raise NobrainrError(f"HTTP {exc.code} calling {name}: {detail[:300]}") from exc
+            raise NobrainrError(f"HTTP {exc.code} calling {label}: {detail[:300]}") from exc
         except urllib.error.URLError as exc:
             raise NobrainrError(f"Connection failed ({self.base_url}/mcp): {exc.reason}") from exc
         except TimeoutError as exc:
-            raise NobrainrError(f"Request timed out after {self.timeout:.0f}s calling {name}") from exc
+            raise NobrainrError(f"Request timed out after {self.timeout:.0f}s calling {label}") from exc
 
-        payload = _parse_mcp_body(raw, ctype)
+    def _next_id(self) -> int:
+        self._req_id += 1
+        return self._req_id
+
+    def initialize(self) -> None:
+        """MCP handshake. Stateless servers ignore it; stateful proxies need the session id."""
+        if self._initialized:
+            return
+        self._initialized = True
+        try:
+            _, hdrs = self._post(
+                {
+                    "jsonrpc": "2.0",
+                    "id": self._next_id(),
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "nobrainr-cli", "version": __version__},
+                    },
+                },
+                "initialize",
+            )
+        except NobrainrError:
+            return  # server without handshake support: plain stateless calls still work
+        self._session_id = hdrs.get("mcp-session-id")
+        try:
+            self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, "initialized")
+        except NobrainrError:
+            pass
+
+    def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        self.initialize()
+        payload, _ = self._post(
+            {"jsonrpc": "2.0", "id": self._next_id(), "method": method, "params": params or {}},
+            method,
+        )
         return _unwrap_mcp_result(payload)
+
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        clean_args = {k: v for k, v in (arguments or {}).items() if v is not None}
+        self.initialize()
+        payload, _ = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": "tools/call",
+                "params": {"name": name, "arguments": clean_args},
+            },
+            name,
+        )
+        return _unwrap_mcp_result(payload)
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        res = self.request("tools/list")
+        if isinstance(res, dict):
+            return list(res.get("tools") or [])
+        return []
 
 
 def check_allowlist(recipients: list[str], allowlist_path: Path) -> None:
@@ -202,6 +302,56 @@ def _emit(data: Any, as_json: bool, formatter: Any) -> int:
 
 def _default_machine(explicit: str | None) -> str:
     return explicit or os.environ.get("NOBRAINR_MACHINE") or socket.gethostname()
+
+
+def _mid(data: dict[str, Any]) -> str:
+    return str(data.get("memory_id") or data.get("id") or data.get("queue_id") or "?")
+
+
+def _default_agent(explicit: str | None, what: str) -> str:
+    agent = explicit or os.environ.get("NOBRAINR_AGENT")
+    if not agent:
+        raise NobrainrError(f"{what}: agent name required (argument/--from or $NOBRAINR_AGENT).")
+    return agent
+
+
+def _items(data: Any, *keys: str) -> list[Any]:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in keys:
+            val = data.get(key)
+            if isinstance(val, list):
+                return val
+    return []
+
+
+def _parse_kv(pairs: list[str]) -> dict[str, Any]:
+    """key=value, key:int=5, key:float=0.5, key:bool=true, key:list=a,b, key:json={...}."""
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise NobrainrError(f"Argument must be key=value: {pair!r}")
+        key, _, raw = pair.partition("=")
+        key, _, typ = key.partition(":")
+        if not key:
+            raise NobrainrError(f"Empty key in {pair!r}")
+        if typ in ("", "str"):
+            val: Any = raw
+        elif typ == "int":
+            val = int(raw)
+        elif typ == "float":
+            val = float(raw)
+        elif typ == "bool":
+            val = raw.strip().lower() in ("1", "true", "yes", "ja", "on")
+        elif typ == "list":
+            val = _csv(raw) or []
+        elif typ == "json":
+            val = json.loads(raw)
+        else:
+            raise NobrainrError(f"Unknown type {typ!r} in {pair!r} (str|int|float|bool|list|json)")
+        out[key] = val
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +424,7 @@ def _cmd_store(client: NobrainrClient, args: argparse.Namespace) -> int:
 
     def fmt(data: Any) -> str:
         if isinstance(data, dict):
-            return f"stored {data.get('id', '?')} ({data.get('status', 'ok')})"
+            return f"stored {_mid(data)} ({data.get('status', 'ok')})"
         return str(data)
 
     return _emit(res, args.json, fmt)
@@ -295,19 +445,20 @@ def _cmd_decision_store(client: NobrainrClient, args: argparse.Namespace) -> int
 
     def fmt(data: Any) -> str:
         if isinstance(data, dict):
-            return f"decision stored {data.get('id', '?')} [scope={args.scope}]"
+            return f"decision stored {_mid(data)} ({data.get('status', 'ok')}) [scope={args.scope}]"
         return str(data)
 
     return _emit(res, args.json, fmt)
 
 
 def _cmd_decision_search(client: NobrainrClient, args: argparse.Namespace) -> int:
-    query = f"{args.scope} {args.query}".strip() if args.scope else args.query
-    res = client.call_tool("decision_search", {"query": query})
+    res = client.call_tool(
+        "decision_search",
+        {"query": args.query, "scope": args.scope, "limit": args.limit},
+    )
 
     def fmt(data: Any) -> str:
-        items = data if isinstance(data, list) else data.get("results", []) if isinstance(data, dict) else []
-        items = items[: args.limit]
+        items = _items(data, "decisions", "results")[: args.limit]
         if not items:
             return "(no decisions)"
         lines = []
@@ -335,7 +486,7 @@ def _cmd_error_store(client: NobrainrClient, args: argparse.Namespace) -> int:
 
     def fmt(data: Any) -> str:
         if isinstance(data, dict):
-            return f"error stored {data.get('id', '?')}"
+            return f"error stored {_mid(data)} ({data.get('status', 'ok')})"
         return str(data)
 
     return _emit(res, args.json, fmt)
@@ -362,18 +513,23 @@ def _cmd_error_search(client: NobrainrClient, args: argparse.Namespace) -> int:
 
 
 def _cmd_inbox(client: NobrainrClient, args: argparse.Namespace) -> int:
-    res = client.call_tool("msg_inbox", {"agent": args.agent, "limit": args.limit})
+    agent = _default_agent(args.agent, "inbox")
+    res = client.call_tool(
+        "msg_inbox",
+        {"agent": agent, "limit": args.limit, "since": args.since, "thread_id": args.thread},
+    )
 
     def fmt(data: Any) -> str:
-        items = data if isinstance(data, list) else data.get("messages", []) if isinstance(data, dict) else []
+        items = _items(data, "messages")
         if not items:
             return "(inbox empty)"
         lines = []
         for msg in items:
-            mid = msg.get("id", "?")
-            sender = msg.get("from_agent") or msg.get("from") or "?"
+            mid = msg.get("memory_id") or msg.get("id") or "?"
+            sender = msg.get("from") or msg.get("from_agent") or "?"
+            when = str(msg.get("created_at") or "")[:16].replace("T", " ")
             subj = msg.get("subject") or msg.get("summary") or ""
-            lines.append(f"{mid} | from={sender} | {_one_line(subj, 120)}")
+            lines.append(f"{when} | {mid} | from={sender} | {_one_line(subj, 120)}")
         return "\n".join(lines)
 
     return _emit(res, args.json, fmt)
@@ -392,11 +548,12 @@ def _cmd_send(client: NobrainrClient, args: argparse.Namespace) -> int:
     res = client.call_tool(
         "msg_send",
         {
-            "from_agent": args.from_agent,
+            "from_agent": _default_agent(args.from_agent, "send"),
             "to": to_arg,
             "subject": args.subject,
             "body": body,
             "reply_to": args.reply_to,
+            "thread_id": args.thread_id,
             "machine": _default_machine(args.machine),
         },
     )
@@ -571,6 +728,173 @@ def _cmd_crawl(client: NobrainrClient, args: argparse.Namespace) -> int:
     return _emit(res, args.json, fmt)
 
 
+def _cmd_brief(client: NobrainrClient, args: argparse.Namespace) -> int:
+    res = client.call_tool("session_brief", {"task": args.task, "limit": args.limit})
+
+    def fmt(data: Any) -> str:
+        cards = _items(data, "cards")
+        if not cards:
+            return "(no cards)"
+        out = []
+        for card in cards:
+            acc = card.get("published_accuracy")
+            acc_s = f" acc={float(acc):.2f}" if isinstance(acc, (int, float)) else ""
+            out.append(f"## {card.get('title', '?')}{acc_s} (built {str(card.get('built_at', ''))[:10]})")
+            brief = str(card.get("brief") or "")
+            if len(brief) > args.max_chars:
+                brief = brief[: args.max_chars] + " …"
+            out.append(brief)
+        return "\n".join(out)
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_presence(client: NobrainrClient, args: argparse.Namespace) -> int:
+    res = client.call_tool(
+        "agent_presence",
+        {
+            "agent": _default_agent(args.agent, "presence"),
+            "machine": _default_machine(args.machine),
+            "task": args.task,
+            "status": args.status,
+        },
+    )
+
+    def fmt(data: Any) -> str:
+        active = _items(data, "active", "agents")
+        head = f"presence ok ({len(active)} active)"
+        rows = [
+            f"  {a.get('agent', '?')}@{a.get('machine', '?')} | {_one_line(a.get('task') or '', 90)}"
+            for a in active
+            if isinstance(a, dict)
+        ]
+        return "\n".join([head, *rows])
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_agents(client: NobrainrClient, args: argparse.Namespace) -> int:
+    res = client.call_tool("agents_active", {"window_s": args.window})
+
+    def fmt(data: Any) -> str:
+        items = _items(data, "agents", "active")
+        if not items:
+            return "(no active agents)"
+        return "\n".join(
+            f"{a.get('agent', '?')}@{a.get('machine', '?')} | {a.get('status') or '-'} | "
+            f"{_one_line(a.get('task') or '', 90)}"
+            for a in items
+            if isinstance(a, dict)
+        )
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_wait(client: NobrainrClient, args: argparse.Namespace) -> int:
+    client.timeout = max(client.timeout, args.timeout_s + 15)
+    res = client.call_tool(
+        "msg_wait", {"agent": _default_agent(args.agent, "wait"), "timeout_s": args.timeout_s}
+    )
+
+    def fmt(data: Any) -> str:
+        items = _items(data, "messages")
+        if not items and isinstance(data, dict) and (data.get("memory_id") or data.get("id")):
+            items = [data]
+        if not items:
+            return "(no message within timeout)"
+        return "\n".join(
+            f"{m.get('memory_id') or m.get('id') or '?'} | from={m.get('from') or m.get('from_agent') or '?'} | "
+            f"{_one_line(m.get('subject') or m.get('summary') or '', 120)}"
+            for m in items
+            if isinstance(m, dict)
+        )
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_crawl_store(client: NobrainrClient, args: argparse.Namespace) -> int:
+    res = client.call_tool(
+        "crawl_and_store",
+        {
+            "url": args.url,
+            "tags": _csv(args.tags),
+            "category": args.category,
+            "max_content_chars": args.max_content_chars,
+            "source_machine": _default_machine(args.machine),
+        },
+    )
+
+    def fmt(data: Any) -> str:
+        if isinstance(data, dict):
+            mid = data.get("memory_id") or data.get("id") or "?"
+            return f"crawled + stored {mid} ({data.get('status', 'ok')}) <- {args.url}"
+        return str(data)
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_update(client: NobrainrClient, args: argparse.Namespace) -> int:
+    content = sys.stdin.read() if args.stdin else args.content
+    res = client.call_tool(
+        "memory_update",
+        {
+            "memory_id": args.id,
+            "content": content,
+            "summary": args.summary,
+            "tags": _csv(args.tags),
+            "category": args.category,
+        },
+    )
+
+    def fmt(data: Any) -> str:
+        if isinstance(data, dict):
+            return f"updated {data.get('id') or data.get('memory_id') or args.id} ({data.get('status', 'ok')})"
+        return str(data)
+
+    return _emit(res, args.json, fmt)
+
+
+def _cmd_tools(client: NobrainrClient, args: argparse.Namespace) -> int:
+    tools = client.list_tools()
+    if args.name:
+        tools = [t for t in tools if args.name in t.get("name", "")]
+
+    def fmt(data: Any) -> str:
+        if not data:
+            return "(no tools)"
+        lines = []
+        for tool in data:
+            schema = tool.get("inputSchema") or {}
+            req = set(schema.get("required") or [])
+            params = " ".join(
+                k + ("*" if k in req else "") for k in (schema.get("properties") or {})
+            )
+            lines.append(f"{tool.get('name', '?')}: {params}")
+        return "\n".join(lines)
+
+    return _emit(tools, args.json, fmt)
+
+
+def _cmd_call(client: NobrainrClient, args: argparse.Namespace) -> int:
+    res = client.call_tool(args.tool, _parse_kv(args.params))
+    if args.json or not isinstance(res, str):
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(res)
+    return 0
+
+
+def _cmd_doctor(client: NobrainrClient, args: argparse.Namespace) -> int:
+    cfg = getattr(args, "_config_file", None)
+    print(f"nobrainr-cli {__version__}")
+    print(f"config: {cfg or '(none)'}")
+    print(f"url: {client.base_url}  api_key: {'set' if client.api_key else 'unset'}")
+    print(f"agent: {os.environ.get('NOBRAINR_AGENT') or '(unset)'}  machine: {_default_machine(None)}")
+    tools = client.list_tools()
+    print(f"server ok: {len(tools)} tools, session={'yes' if client._session_id else 'stateless'}")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Argument parser
 # ---------------------------------------------------------------------------
@@ -581,9 +905,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="nobrainr-cli",
         description="Zero-dependency CLI client for nobrainr (summary-first output by default).",
     )
-    parser.add_argument("--url", default=None, help="nobrainr base URL (default: $NOBRAINR_URL or http://localhost:8420)")
+    parser.add_argument("--url", dest="server_url", default=None, help="nobrainr base URL (default: $NOBRAINR_URL or http://localhost:8420)")
     parser.add_argument("--api-key", default=None, help="Bearer token (default: $NOBRAINR_API_KEY)")
     parser.add_argument("--timeout", type=float, default=None, help="HTTP timeout in seconds (default: 30)")
+    parser.add_argument("--config", default=None, help="KEY=VALUE config file (default: ~/.config/nobrainr/cli.env)")
+    parser.add_argument("--version", action="version", version=f"nobrainr-cli {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -627,7 +953,7 @@ def build_parser() -> argparse.ArgumentParser:
     # decision-search
     p = sub.add_parser("decision-search", help="Search stored decisions")
     p.add_argument("query", help="Search query")
-    p.add_argument("--scope", help="Optional scope prefix")
+    p.add_argument("--scope", help="Optional scope filter (e.g. nobrainr/retrieval)")
     p.add_argument("--limit", type=int, default=5, help="Max results (default: 5)")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
     p.set_defaults(func=_cmd_decision_search)
@@ -637,7 +963,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--signature", required=True, help="Error signature / message")
     p.add_argument("--root-cause", required=True, help="Root cause")
     p.add_argument("--fix", required=True, help="How it was fixed")
-    p.add_argument("--prevention", help="How to prevent recurrence")
+    p.add_argument("--prevention", required=True, help="How to prevent recurrence (server requires it)")
     p.add_argument("--tags", help="Comma-separated tags")
     p.add_argument("--machine", help="Source machine")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
@@ -651,20 +977,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_error_search)
 
     # inbox
-    p = sub.add_parser("inbox", help="Read unread messages for an agent")
-    p.add_argument("agent", help="Agent name")
-    p.add_argument("--limit", type=int, default=10, help="Max messages (default: 10)")
+    p = sub.add_parser("inbox", help="Messages addressed to an agent, newest first")
+    p.add_argument("agent", nargs="?", help="Agent name (default: $NOBRAINR_AGENT)")
+    p.add_argument("--since", help="Only messages after this ISO timestamp")
+    p.add_argument("--thread", help="Only messages of this thread id")
+    p.add_argument("--limit", type=int, default=20, help="Max messages (default: 20)")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
     p.set_defaults(func=_cmd_inbox)
 
     # send
     p = sub.add_parser("send", help="Send a message to one or more agents")
-    p.add_argument("--from", dest="from_agent", required=True, help="Sender agent name")
+    p.add_argument("--from", dest="from_agent", help="Sender agent name (default: $NOBRAINR_AGENT)")
     p.add_argument("--to", required=True, help="Comma-separated recipient agent names")
     p.add_argument("--subject", required=True, help="Message subject")
     p.add_argument("--body", help="Message body (or use --stdin)")
     p.add_argument("--stdin", action="store_true", help="Read body from stdin")
-    p.add_argument("--reply-to", help="Optional memory ID being replied to")
+    p.add_argument("--reply-to", help="Full memory ID being replied to (never guess)")
+    p.add_argument("--thread-id", help="Full thread ID to post into")
     p.add_argument("--allowlist", help="Optional path to fnmatch recipient allowlist file")
     p.add_argument("--machine", help="Source machine")
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
@@ -732,14 +1061,86 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print raw JSON output")
     p.set_defaults(func=_cmd_crawl)
 
+    # brief
+    p = sub.add_parser("brief", help="Trust-filtered context cards for a task (session_brief)")
+    p.add_argument("task", nargs="?", help="What you are about to work on")
+    p.add_argument("--limit", type=int, default=5, help="Max cards (default: 5)")
+    p.add_argument("--max-chars", type=int, default=1500, help="Max chars per card (default: 1500)")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_brief)
+
+    # presence
+    p = sub.add_parser("presence", help="Announce this agent and list who else is active")
+    p.add_argument("agent", nargs="?", help="Agent name (default: $NOBRAINR_AGENT)")
+    p.add_argument("--task", help="What you are working on")
+    p.add_argument("--status", help="Status word (e.g. busy, idle)")
+    p.add_argument("--machine", help="Machine (default: $NOBRAINR_MACHINE or hostname)")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_presence)
+
+    # agents
+    p = sub.add_parser("agents", help="Fleet roster (agents_active)")
+    p.add_argument("--window", type=int, default=None, help="Activity window in seconds")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_agents)
+
+    # wait
+    p = sub.add_parser("wait", help="Block until a message for the agent arrives (msg_wait)")
+    p.add_argument("agent", nargs="?", help="Agent name (default: $NOBRAINR_AGENT)")
+    p.add_argument("--timeout-s", type=int, default=300, help="Max wait in seconds (default: 300)")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_wait)
+
+    # crawl-store
+    p = sub.add_parser("crawl-store", help="Crawl a URL and store it as memory (crawl_and_store)")
+    p.add_argument("url", help="URL to crawl")
+    p.add_argument("--tags", help="Comma-separated tags")
+    p.add_argument("--category", default="documentation", help="Category (default: documentation)")
+    p.add_argument("--max-content-chars", type=int, default=None, help="Truncate stored content")
+    p.add_argument("--machine", help="Source machine")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_crawl_store)
+
+    # update
+    p = sub.add_parser("update", help="Update fields of an existing memory")
+    p.add_argument("id", help="Memory UUID")
+    p.add_argument("content", nargs="?", help="New content (or --stdin)")
+    p.add_argument("--stdin", action="store_true", help="Read new content from stdin")
+    p.add_argument("--summary", help="New summary")
+    p.add_argument("--tags", help="Comma-separated tags (replaces)")
+    p.add_argument("--category", help="New category")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_update)
+
+    # tools
+    p = sub.add_parser("tools", help="List server tools with their parameters (* = required)")
+    p.add_argument("name", nargs="?", help="Substring filter on the tool name")
+    p.add_argument("--json", action="store_true", help="Print raw JSON output")
+    p.set_defaults(func=_cmd_tools)
+
+    # call
+    p = sub.add_parser(
+        "call",
+        help="Call any server tool: call <tool> key=value key:int=5 key:list=a,b key:bool=true key:json={..}",
+    )
+    p.add_argument("tool", help="Tool name (see `tools`)")
+    p.add_argument("params", nargs="*", help="key[:type]=value pairs")
+    p.add_argument("--json", action="store_true", help="Always print JSON")
+    p.set_defaults(func=_cmd_call)
+
+    # doctor
+    p = sub.add_parser("doctor", help="Show effective config and check the server connection")
+    p.set_defaults(func=_cmd_doctor)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    client = NobrainrClient(base_url=args.url, api_key=args.api_key, timeout=args.timeout)
     try:
+        args._config_file = load_config(args.config)
+        client = NobrainrClient(base_url=args.server_url, api_key=args.api_key, timeout=args.timeout)
         return int(args.func(client, args))
     except NobrainrError as exc:
         print(f"error: {exc}", file=sys.stderr)

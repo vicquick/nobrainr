@@ -1,0 +1,73 @@
+name: cli-release
+
+# Standalone nobrainr-cli: test on the oldest and newest supported Python, build the
+# stdlib-only zipapp and attach it (with SHA256SUMS and the installer) to a GitHub release.
+# Tag scheme cli-vX.Y.Z — deliberately NOT matched by publish.yml (tags v*).
+
+on:
+  push:
+    tags: ["cli-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. cli-v0.3.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests (client only, no server deps)
+        run: |
+          python -m pip install --quiet pytest
+          PYTHONPATH=src python -m pytest -q tests/test_client_cli.py
+      - name: Build and smoke-test the zipapp
+        run: |
+          python scripts/build_cli_pyz.py --out dist
+          python dist/nobrainr-cli.pyz --version
+          python dist/nobrainr-cli.pyz --help >/dev/null
+          bash scripts/install-cli.sh --from-file dist/nobrainr-cli.pyz --prefix "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/nobrainr-cli" --version
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python scripts/build_cli_pyz.py --out dist --tag "$TAG"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cp scripts/install-cli.sh dist/install-cli.sh
+          notes="Standalone nobrainr CLI ${TAG#cli-v} — one file, Python >= 3.10 stdlib only.
+
+          Install: \`gh release download $TAG --repo ${{ github.repository }} --pattern install-cli.sh && bash install-cli.sh --version $TAG\`
+          Docs: docs/cli.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/nobrainr-cli.pyz dist/SHA256SUMS dist/install-cli.sh --clobber
+          else
+            gh release create "$TAG" dist/nobrainr-cli.pyz dist/SHA256SUMS dist/install-cli.sh \
+              --title "nobrainr-cli ${TAG#cli-v}" --notes "$notes" --latest=false
+          fi
