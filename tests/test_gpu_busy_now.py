@@ -94,3 +94,23 @@ async def test_batch_fallback_refused_while_gpu_busy(monkeypatch):
     assert await llm_mod._gpu_idle_for_batch() is False
     monkeypatch.setattr(llm_mod, "gpu_busy_now", no)
     assert await llm_mod._gpu_idle_for_batch() is True
+
+
+async def test_slow_probe_counts_as_busy(monkeypatch):
+    """A llama-swap slower than the probe budget -> busy (remote), never a hang."""
+    import asyncio
+
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    real = httpx.AsyncClient
+    seen = {}
+
+    def client(*a, **k):
+        seen["timeout"] = k.get("timeout")
+        k["transport"] = httpx.MockTransport(handler)
+        return real(*a, **k)
+
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", client)
+    assert await asyncio.wait_for(llm_mod.gpu_busy_now(probe_timeout=0.3), 2) is True
+    assert seen["timeout"] == 0.3

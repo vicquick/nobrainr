@@ -354,13 +354,15 @@ def _watched_models(resident: Iterable[str]) -> list[str]:
     return sorted(watched)
 
 
-async def gpu_busy_now() -> bool:
+async def gpu_busy_now(probe_timeout: float | None = None) -> bool:
     """Instant check: is any watched resident model processing a real request?
 
     Same probe filter as the poll loop (1-token heartbeats do not count).
-    Any error counts as busy — the caller then stays off the local GPU."""
+    Any error (or a probe slower than ``probe_timeout``) counts as busy — the
+    caller then stays off the local GPU."""
+    timeout = _GPU_YIELD_PROBE_TIMEOUT_S if probe_timeout is None else probe_timeout
     try:
-        async with httpx.AsyncClient(timeout=_GPU_YIELD_PROBE_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(f"{settings.llm_server_url}/running")
             resp.raise_for_status()
             resident = {
@@ -1135,8 +1137,8 @@ class _RuntimeGpuArbiter:
     async def gpu_idle_for_batch(self) -> bool:
         return await _gpu_idle_for_batch()
 
-    async def gpu_busy_now(self) -> bool:
-        return await gpu_busy_now()
+    async def gpu_busy_now(self, probe_timeout: float | None = None) -> bool:
+        return await gpu_busy_now(probe_timeout)
 
     def split_prefers_remote(self, caller_kind: str) -> bool:
         return _split_prefers_remote(caller_kind)
@@ -1203,9 +1205,14 @@ class LLMGateway:
                 f"live LLM deadline {timeout:.1f}s exceeded; retrieval without enhancement"
             ) from exc
 
-    async def _gpu_busy(self) -> bool:
+    async def _gpu_busy(self, deadline_s: float) -> bool:
+        """Live pre-check. The probe may use at most a fifth of the live
+        deadline (cap 0.5 s), so a slow llama-swap costs the local leg, not
+        the whole enhancement (redteam, nobrainr#220)."""
         probe = getattr(self._arbiter, "gpu_busy_now", None)
-        return bool(probe and await probe())
+        if probe is None:
+            return False
+        return bool(await probe(probe_timeout=min(0.5, max(0.05, deadline_s / 5))))
 
     async def _route(
         self,
@@ -1262,7 +1269,7 @@ class LLMGateway:
 
         # Live call while another model (or another caller) is generating on
         # the GPU: never queue behind it locally — remote, or skip on deadline.
-        if caller_kind == "live" and await self._gpu_busy():
+        if caller_kind == "live" and await self._gpu_busy(timeout):
             local_call.close()
             return await remote_call()
 

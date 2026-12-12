@@ -39,7 +39,7 @@ def _stub(monkeypatch, *, local, remote):
     monkeypatch.setattr(llm_mod, "_ollama_chat_local", fake_local)
     monkeypatch.setattr(llm_mod, "_remote_chat", fake_remote)
 
-    async def gpu_free():
+    async def gpu_free(probe_timeout=None):
         return False
 
     monkeypatch.setattr(llm_mod, "gpu_busy_now", gpu_free)

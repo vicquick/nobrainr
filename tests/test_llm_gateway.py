@@ -183,7 +183,8 @@ class _BusyArbiter(_FakeArbiter):
         super().__init__(**kw)
         self.busy = busy
 
-    async def gpu_busy_now(self) -> bool:
+    async def gpu_busy_now(self, probe_timeout: float | None = None) -> bool:
+        self.probe_timeouts = getattr(self, "probe_timeouts", []) + [probe_timeout]
         return self.busy
 
 
@@ -251,3 +252,14 @@ async def test_batch_deadline_unchanged():
                     remote_enabled_fn=lambda: False)
     out = await gw.chat("sys", "usr", {}, caller_kind="scheduler", timeout=0.0001)
     assert out == {"ok": "local"}
+
+
+async def test_live_probe_uses_small_share_of_deadline():
+    transport = _FakeTransport(local_result={"ok": "local"}, remote_result={"ok": "remote"})
+    arb = _BusyArbiter(False)
+    gw = LLMGateway(transport=transport, arbiter=arb,
+                    remote_enabled_fn=lambda: True, remote_mode_fn=lambda: "split")
+    await gw.chat("sys", "usr", {}, caller_kind="live", timeout=2.5)
+    assert arb.probe_timeouts == [0.5]
+    await gw.chat("sys", "usr", {}, caller_kind="live", timeout=1.0)
+    assert arb.probe_timeouts[-1] == pytest.approx(0.2)
