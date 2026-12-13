@@ -486,12 +486,14 @@ async def search_memories_pipeline(
     ):
         remaining = max(0.5, _budget_s - _elapsed())
         try:
-            from nobrainr.services.reranker import rerank
+            from nobrainr.services.reranker import rerank, was_reranked
 
             results = await asyncio.wait_for(
                 rerank(query, results, limit=limit),
                 timeout=remaining,
             )
+            if not was_reranked(results):
+                quality_tier = "C"
         except asyncio.TimeoutError:
             logger.warning(
                 "Reranker exceeded remaining budget %.1fs — tier C fallback",

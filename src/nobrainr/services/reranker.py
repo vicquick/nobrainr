@@ -43,15 +43,36 @@ _RERANK_SEMAPHORE: asyncio.Semaphore | None = None
 
 # time.monotonic() until which the http reranker is left alone (it was too slow).
 _http_pause_until: float = 0.0
+_http_skipped: int = 0  # calls answered in RRF order during the pause
 
 
 def _http_paused() -> bool:
     return time.monotonic() < _http_pause_until
 
 
-def _pause_http() -> None:
-    global _http_pause_until
+def _pause_http_if_slow(reason: str, ran_s: float) -> None:
+    """Pause after a call that ran long. A quick error (one text too long, a
+    caller that left at once) says nothing about the next call."""
+    global _http_pause_until, _http_skipped
+    if ran_s < settings.reranker_pause_min_run_s:
+        return
     _http_pause_until = time.monotonic() + settings.reranker_pause_after_failure_s
+    logger.warning(
+        "http reranker %s after %.1fs — RRF order for %.0fs (%d calls skipped in the pause before)",
+        reason, ran_s, settings.reranker_pause_after_failure_s, _http_skipped,
+    )
+    _http_skipped = 0
+
+
+def _skip_http(results: list[dict], limit: int) -> list[dict]:
+    global _http_skipped
+    _http_skipped += 1
+    return results[:limit]
+
+
+def was_reranked(results: list[dict]) -> bool:
+    """False when rerank() fell back to the original order."""
+    return bool(results) and "rerank_score" in results[0]
 
 
 def _get_rerank_semaphore() -> asyncio.Semaphore:
@@ -301,7 +322,7 @@ async def rerank(
 
     pausable = backend == "http" and not settings.reranker_inprocess_fallback
     if pausable and _http_paused():
-        return results[:limit]
+        return _skip_http(results, limit)
 
     # Serialize CPU-heavy reranker work so batch jobs (eval sweeps, LLM
     # scheduler jobs with rerank fallback) can't starve interactive
@@ -329,15 +350,16 @@ async def rerank(
         # Keeps the backend image thin; model updates decouple from deploys.
         if backend == "http":
             if pausable and _http_paused():  # a call ahead of us in the queue just failed
-                return results[:limit]
+                return _skip_http(results, limit)
+            start = time.monotonic()
             try:
                 return await _rerank_http(query, results, limit)
             except asyncio.CancelledError:
                 # The caller's own budget ran out: too slow, same as a timeout.
-                _pause_http()
+                _pause_http_if_slow("cancelled by its caller", time.monotonic() - start)
                 raise
-            except Exception:
-                _pause_http()
+            except Exception as exc:
+                _pause_http_if_slow(f"failed ({type(exc).__name__})", time.monotonic() - start)
                 if not settings.reranker_inprocess_fallback:
                     # One transient sidecar failure must NOT lazy-load a
                     # 2GB CrossEncoder into this process (killed the eval
@@ -346,8 +368,7 @@ async def rerank(
                     # everywhere else; use it here too.
                     logger.warning(
                         "http reranker failed and in-process fallback is "
-                        "disabled — returning RRF order, next try in %.0fs",
-                        settings.reranker_pause_after_failure_s,
+                        "disabled — returning RRF order"
                     )
                     return results[:limit]
                 logger.exception(
