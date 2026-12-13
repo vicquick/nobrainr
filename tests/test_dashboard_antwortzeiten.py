@@ -149,7 +149,7 @@ def test_slow_reranker_returns_the_fused_order(monkeypatch):
     from nobrainr.dashboard import api
     from nobrainr.services import reranker
 
-    async def langsam(q, results, *, limit=10):
+    async def langsam(q, results, *, limit=10, **_kw):
         await asyncio.sleep(5)
         return list(reversed(results))
 
@@ -169,7 +169,7 @@ def test_reranker_sees_only_the_head_and_the_tail_keeps_its_order(monkeypatch):
 
     gesehen: list[int] = []
 
-    async def umgekehrt(q, results, *, limit=10):
+    async def umgekehrt(q, results, *, limit=10, **_kw):
         gesehen.append(len(results))
         return list(reversed(results))[:limit]
 
@@ -188,7 +188,7 @@ def test_failing_reranker_returns_the_list_unchanged(monkeypatch):
     from nobrainr.dashboard import api
     from nobrainr.services import reranker
 
-    async def kaputt(q, results, *, limit=10):
+    async def kaputt(q, results, *, limit=10, **_kw):
         raise RuntimeError("reranker down")
 
     monkeypatch.setattr(reranker, "rerank", kaputt)

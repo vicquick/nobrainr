@@ -498,7 +498,7 @@ async def _rerank_im_budget(
     kopf, rest = memories[:_SUCHE_RERANK_KOPF], memories[_SUCHE_RERANK_KOPF:]
     try:
         kopf = await asyncio.wait_for(
-            rerank(q, kopf, limit=min(limit, len(kopf))), timeout=budget_s
+            rerank(q, kopf, limit=min(limit, len(kopf)), budget_s=budget_s), timeout=budget_s
         )
     except TimeoutError:
         log.warning("Reranker exceeded %.0fs in dashboard search; returning fused order", budget_s)

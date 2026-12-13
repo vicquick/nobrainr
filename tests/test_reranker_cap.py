@@ -17,6 +17,7 @@ from nobrainr.services import reranker, retrieval, search_enhancements
 def keine_pause(monkeypatch):
     monkeypatch.setattr(reranker, "_http_pause_until", 0.0)
     monkeypatch.setattr(reranker, "_http_skipped", 0)
+    monkeypatch.setattr(reranker, "_http_pause_budget_s", 0.0)
     monkeypatch.setattr(reranker, "_RERANK_SEMAPHORE", None)
 
 
@@ -195,7 +196,7 @@ async def test_pause_is_logged_once_with_the_skipped_calls(langsam, monkeypatch,
         await reranker.rerank(str(i), _treffer(5), limit=3)
     monkeypatch.setattr(reranker, "_http_pause_until", 0.0)
     await reranker.rerank("neu", _treffer(5), limit=3)
-    zeilen = [r.getMessage() for r in caplog.records if "RRF order for" in r.getMessage()]
+    zeilen = [r.getMessage() for r in caplog.records if "skipped in the pause" in r.getMessage()]
     assert len(zeilen) == 2
     assert "3 calls skipped" in zeilen[1]
 
@@ -231,3 +232,13 @@ async def test_brief_stops_the_reranker_after_its_budget(monkeypatch):
     assert antwort.status_code == 200
     assert b"m0" in antwort.body
     assert abgebrochen.is_set()
+
+
+async def test_an_impatient_caller_pauses_only_the_impatient(langsam):
+    """/api/brief (2s) must not switch the reranker off for memory_search."""
+    await reranker.rerank("brief", _treffer(5), limit=3, budget_s=2.0)
+    await reranker.rerank("brief again", _treffer(5), limit=3, budget_s=2.0)
+    await reranker.rerank("search", _treffer(5), limit=3)
+    await reranker.rerank("search again", _treffer(5), limit=3)
+    await reranker.rerank("brief later", _treffer(5), limit=3, budget_s=2.0)
+    assert langsam == ["brief", "search"]
