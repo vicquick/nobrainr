@@ -3889,6 +3889,13 @@ async def prune_noise_entities(*, min_age_hours: int = 24) -> dict:
     return {"entities_pruned": pruned, "orphan_relations_removed": orphan_relations}
 
 
+# One UPDATE for everything held row locks for up to 49 minutes (2026-12-13): the score depends on the total number
+# of memories, so once that has grown by ~5 % nearly every entity crosses the threshold in the same run.
+# 250 rows: that run needed ~12 s per 1000, too close to the 20 s statement limit.
+SPECIFICITY_BATCH = 250
+SPECIFICITY_THRESHOLD = 0.05
+
+
 async def compute_entity_specificity() -> dict:
     """Compute IDF-like specificity scores for all entities.
 
@@ -3896,31 +3903,18 @@ async def compute_entity_specificity() -> dict:
     High specificity = rare, niche entity (IfcOpenShell, pgRouting) = valuable
     Low specificity = generic hub (Python, Docker) = less valuable for linking
 
-    Also ensures the 'specificity' column exists (self-healing schema).
-
-    Delta-only update path: we compute the new values in a CTE and only
-    UPDATE rows whose specificity changes by more than 0.0001 (well below
-    the resolution that matters for IDF ranking). The previous version
-    rewrote every row on every run, which blew up audit_log by ~38K writes
-    per 4-hour cycle (~230K/day). On steady-state runs this now typically
-    writes only the handful of entities that gained/lost memory links since
-    the previous cycle.
+    Only rows that moved by more than SPECIFICITY_THRESHOLD are written, in batches of
+    SPECIFICITY_BATCH with their own transaction and time limits, so no other writer waits
+    long. A batch that hits a limit is skipped; the next run finds the same rows again.
     """
     pool = await get_pool()
     async with pool.acquire() as conn:
-        # Self-healing: add column if it doesn't exist
-        await conn.execute("""
-            DO $$ BEGIN
-                ALTER TABLE entities ADD COLUMN IF NOT EXISTS specificity float;
-            EXCEPTION WHEN duplicate_column THEN NULL;
-            END $$;
-        """)
-
         total_memories = await conn.fetchval("SELECT count(*) FROM memories")
         if total_memories == 0:
-            return {"updated": 0, "total_memories_base": 0}
+            return {"updated": 0, "skipped": 0, "total_memories_base": 0}
 
-        result = await conn.execute(
+        # Reading takes no row locks, so this part may be slow without blocking anyone.
+        changed = await conn.fetch(
             """
             WITH mention_counts AS (
                 SELECT entity_id, count(*) AS n
@@ -3928,29 +3922,46 @@ async def compute_entity_specificity() -> dict:
                 GROUP BY entity_id
             ),
             new_values AS (
-                SELECT e.id,
+                SELECT e.id, e.specificity,
                        LN($1::float / GREATEST(COALESCE(mc.n, 0), 1)) AS new_spec
                 FROM entities e
                 LEFT JOIN mention_counts mc ON mc.entity_id = e.id
             )
-            UPDATE entities e
-            SET specificity = nv.new_spec
-            FROM new_values nv
-            WHERE e.id = nv.id
-              AND (e.specificity IS NULL
-                   OR abs(e.specificity - nv.new_spec) > 0.05)
+            SELECT id, new_spec
+            FROM new_values
+            WHERE specificity IS NULL OR abs(specificity - new_spec) > $2::float
+            ORDER BY id
             """,
             total_memories,
+            SPECIFICITY_THRESHOLD,
         )
-        updated = int(result.split()[-1]) if result else 0
 
-        # Create index for specificity-aware queries
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_entities_specificity
-            ON entities (specificity) WHERE specificity IS NOT NULL
-        """)
+    updated = skipped = 0
+    for start in range(0, len(changed), SPECIFICITY_BATCH):
+        batch = changed[start : start + SPECIFICITY_BATCH]
+        try:
+            async with pool.acquire() as conn, conn.transaction():
+                await conn.execute("SET LOCAL lock_timeout = '2s'")
+                await conn.execute("SET LOCAL statement_timeout = '20s'")
+                result = await conn.execute(
+                    """
+                    UPDATE entities e
+                    SET specificity = v.new_spec
+                    FROM unnest($1::uuid[], $2::float8[]) AS v(id, new_spec)
+                    WHERE e.id = v.id
+                    """,
+                    [row["id"] for row in batch],
+                    [row["new_spec"] for row in batch],
+                )
+            updated += int(result.split()[-1])
+        except (asyncpg.LockNotAvailableError, asyncpg.QueryCanceledError, asyncpg.DeadlockDetectedError):
+            skipped += len(batch)
+    if skipped:
+        # No progress at all would otherwise repeat unnoticed on every run.
+        log = logger.warning if updated else logger.error
+        log("specificity: %d of %d rows skipped (lock or time limit), next run retries", skipped, len(changed))
 
-        return {"updated": updated, "total_memories_base": total_memories}
+    return {"updated": updated, "skipped": skipped, "total_memories_base": total_memories}
 
 
 async def find_bridge_entities(min_communities: int = 2, limit: int = 100) -> list[dict]:
