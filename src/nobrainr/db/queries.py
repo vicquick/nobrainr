@@ -3891,7 +3891,8 @@ async def prune_noise_entities(*, min_age_hours: int = 24) -> dict:
 
 # One UPDATE for everything held row locks for up to 49 minutes (2026-12-13): the score depends on the total number
 # of memories, so once that has grown by ~5 % nearly every entity crosses the threshold in the same run.
-SPECIFICITY_BATCH = 1000
+# 250 rows: that run needed ~12 s per 1000, too close to the 20 s statement limit.
+SPECIFICITY_BATCH = 250
 SPECIFICITY_THRESHOLD = 0.05
 
 
@@ -3953,10 +3954,12 @@ async def compute_entity_specificity() -> dict:
                     [row["new_spec"] for row in batch],
                 )
             updated += int(result.split()[-1])
-        except (asyncpg.LockNotAvailableError, asyncpg.QueryCanceledError):
+        except (asyncpg.LockNotAvailableError, asyncpg.QueryCanceledError, asyncpg.DeadlockDetectedError):
             skipped += len(batch)
     if skipped:
-        logger.warning("specificity: %d of %d rows skipped (lock or time limit), next run retries", skipped, len(changed))
+        # No progress at all would otherwise repeat unnoticed on every run.
+        log = logger.warning if updated else logger.error
+        log("specificity: %d of %d rows skipped (lock or time limit), next run retries", skipped, len(changed))
 
     return {"updated": updated, "skipped": skipped, "total_memories_base": total_memories}
 
