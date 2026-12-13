@@ -2,18 +2,22 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from starlette.requests import Request
 
 from nobrainr.config import settings
+from nobrainr.dashboard import api
 from nobrainr.services import reranker, retrieval, search_enhancements
 
 
 @pytest.fixture(autouse=True)
 def keine_pause(monkeypatch):
     monkeypatch.setattr(reranker, "_http_pause_until", 0.0)
+    monkeypatch.setattr(reranker, "_http_skipped", 0)
+    monkeypatch.setattr(reranker, "_http_pause_budget_s", 0.0)
     monkeypatch.setattr(reranker, "_RERANK_SEMAPHORE", None)
 
 
@@ -146,6 +150,7 @@ def langsam(monkeypatch):
     monkeypatch.setattr(reranker, "_rerank_http", zu_langsam)
     monkeypatch.setattr(settings, "reranker_backend", "http")
     monkeypatch.setattr(settings, "reranker_inprocess_fallback", False)
+    monkeypatch.setattr(settings, "reranker_pause_min_run_s", 0.005)
     return rufe
 
 
@@ -162,8 +167,8 @@ async def test_failure_pauses_the_reranker_then_it_is_tried_again(langsam, monke
 
 async def test_callers_own_timeout_pauses_too(langsam):
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(reranker.rerank("eins", _treffer(5), limit=3), timeout=0.01)
-    await reranker.rerank("zwei", _treffer(5), limit=3)
+        await asyncio.wait_for(reranker.rerank("eins", _treffer(5), limit=3, budget_s=0.01), timeout=0.01)
+    await reranker.rerank("zwei", _treffer(5), limit=3, budget_s=0.01)
     assert langsam == ["eins"]
 
 
@@ -171,3 +176,111 @@ async def test_queued_calls_skip_once_the_one_ahead_failed(langsam, monkeypatch)
     monkeypatch.setattr(settings, "reranker_concurrency", 1)
     await asyncio.gather(*(reranker.rerank(str(i), _treffer(5), limit=3) for i in range(4)))
     assert langsam == ["0"]
+
+
+async def test_a_call_that_hardly_ran_does_not_pause(langsam, monkeypatch):
+    monkeypatch.setattr(settings, "reranker_pause_min_run_s", 1.5)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(reranker.rerank("left early", _treffer(5), limit=3), timeout=0.01)
+    await reranker.rerank("quick error", _treffer(5), limit=3)
+    await reranker.rerank("next", _treffer(5), limit=3)
+    assert langsam == ["left early", "quick error", "next"]
+
+
+def test_brief_budget_is_long_enough_to_trigger_the_pause():
+    assert settings.reranker_pause_min_run_s < api._BRIEF_RERANK_BUDGET_S < 3
+
+
+async def test_pause_is_logged_once_with_the_skipped_calls(langsam, monkeypatch, caplog):
+    for i in range(4):
+        await reranker.rerank(str(i), _treffer(5), limit=3)
+    monkeypatch.setattr(reranker, "_http_pause_until", 0.0)
+    await reranker.rerank("neu", _treffer(5), limit=3)
+    zeilen = [r.getMessage() for r in caplog.records if "skipped in the pause" in r.getMessage()]
+    assert len(zeilen) == 2
+    assert "3 calls skipped" in zeilen[1]
+
+
+async def test_brief_stops_the_reranker_after_its_budget(monkeypatch):
+    abgebrochen = asyncio.Event()
+
+    async def haengt(query, results, limit):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            abgebrochen.set()
+            raise
+
+    monkeypatch.setattr(reranker, "_rerank_http", haengt)
+    monkeypatch.setattr(settings, "reranker_backend", "http")
+    monkeypatch.setattr(api, "_BRIEF_RERANK_BUDGET_S", 0.05)
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[])
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
+    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    treffer = [{"id": f"m{i}", "content": f"text {i}", "trust_score": 0.9} for i in range(6)]
+    with (
+        patch("nobrainr.db.pool.get_pool", AsyncMock(return_value=pool)),
+        patch.object(api, "embed_text", AsyncMock(return_value=[0.0])),
+        patch.object(api.queries, "search_memories", AsyncMock(return_value=treffer)),
+    ):
+        antwort = await asyncio.wait_for(
+            api.api_brief(Request({"type": "http", "method": "GET", "headers": [], "query_string": b"q=was+war+das"})),
+            timeout=5,
+        )
+    assert antwort.status_code == 200
+    assert b"m0" in antwort.body
+    assert abgebrochen.is_set()
+
+
+async def test_an_impatient_caller_pauses_only_the_impatient(langsam):
+    """/api/brief (2s) must not switch the reranker off for memory_search."""
+    await reranker.rerank("brief", _treffer(5), limit=3, budget_s=2.0)
+    await reranker.rerank("brief again", _treffer(5), limit=3, budget_s=2.0)
+    await reranker.rerank("search", _treffer(5), limit=3)
+    await reranker.rerank("search again", _treffer(5), limit=3)
+    await reranker.rerank("brief later", _treffer(5), limit=3, budget_s=2.0)
+    assert langsam == ["brief", "search"]
+
+
+async def test_waiting_in_the_queue_does_not_count_as_patience(langsam, monkeypatch):
+    """Most of the budget went into the queue, the call itself hardly ran."""
+    monkeypatch.setattr(settings, "reranker_concurrency", 1)
+    sem = reranker._get_rerank_semaphore()
+    await sem.acquire()
+    ruf = asyncio.create_task(
+        asyncio.wait_for(reranker.rerank("queued", _treffer(5), limit=3, budget_s=7.0), timeout=0.12)
+    )
+    await asyncio.sleep(0.1)
+    sem.release()
+    with pytest.raises(TimeoutError):
+        await ruf
+    assert reranker._http_pause_until > 0
+    assert reranker._http_pause_budget_s < 1
+    await reranker.rerank("patient", _treffer(5), limit=3)
+    assert langsam == ["queued", "patient"]
+
+
+async def test_search_tells_the_reranker_its_remaining_budget(monkeypatch):
+    gesehen = []
+
+    async def merken(query, results, *, limit, budget_s=None):
+        gesehen.append(budget_s)
+        return results[:limit]
+
+    monkeypatch.setattr(reranker, "rerank", merken)
+    for name, wert in {
+        "reranker_enabled": True, "search_hard_timeout_s": 4.0, "rerank_skip_when_dominant": False,
+        "chunk_context_window": 0, "interest_tracking_enabled": False, "auto_negative_outcomes_enabled": False,
+    }.items():
+        monkeypatch.setattr(settings, name, wert)
+    with (
+        patch.object(retrieval.ollama_embed, "embed_batch", AsyncMock(return_value=[[0.1]])),
+        patch.object(retrieval.queries, "search_memories", AsyncMock(return_value=_treffer(5))),
+        patch.object(retrieval, "persist_search_trace", AsyncMock()),
+    ):
+        out = await retrieval.search_memories_pipeline("wo laeuft der reranker", auto_route=False)
+    assert len(gesehen) == 1
+    assert 0.5 <= gesehen[0] <= 4.0
+    assert out[0]["quality_tier"] == "C"  # merken() scored nothing

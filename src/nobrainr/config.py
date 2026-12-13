@@ -313,9 +313,12 @@ class Settings(BaseSettings):
     # 20s, 8 docs 66s. A longer wait does not save the call, it only burns CPU
     # (the reranker drops the rest of a request once the client hangs up).
     reranker_http_timeout_s: float = 8.0
-    # After a failed or cancelled call, skip the reranker for this long and
+    # After a call that was too slow (failed or cancelled), skip the reranker for this long and
     # serve RRF order at once. 0 = always try.
     reranker_pause_after_failure_s: float = 300.0
+    # "Too slow" means the HTTP call itself ran at least this long. Must stay
+    # below the shortest caller budget (/api/brief, 2s).
+    reranker_pause_min_run_s: float = 1.5
     # 2026-05-06 default swap: Qwen3-Reranker-0.6B (Apr 2026) beats
     # BGE-reranker-v2-m3 on every MTEB benchmark category — 65.80 vs
     # 57.03 on MTEB-R, 73.42 vs 41.38 on MTEB-Code. Drop-in compatible

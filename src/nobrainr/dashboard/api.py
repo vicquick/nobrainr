@@ -481,7 +481,12 @@ _SUCHE_RERANK_BUDGET_S = 6.0
 _SUCHE_RERANK_KOPF = 20  # only the head of the list is worth a cross-encoder pass
 
 
-async def _rerank_im_budget(q: str, memories: list[dict], limit: int) -> list[dict]:
+_BRIEF_RERANK_BUDGET_S = 2.0  # the prompt hook hangs up after 3s
+
+
+async def _rerank_im_budget(
+    q: str, memories: list[dict], limit: int, budget_s: float | None = None
+) -> list[dict]:
     """Rerank the first ``_SUCHE_RERANK_KOPF`` results within the time budget.
 
     The tail keeps its order behind the reranked head. On timeout or error the
@@ -489,13 +494,14 @@ async def _rerank_im_budget(q: str, memories: list[dict], limit: int) -> list[di
     """
     from nobrainr.services.reranker import rerank
 
+    budget_s = budget_s or _SUCHE_RERANK_BUDGET_S
     kopf, rest = memories[:_SUCHE_RERANK_KOPF], memories[_SUCHE_RERANK_KOPF:]
     try:
         kopf = await asyncio.wait_for(
-            rerank(q, kopf, limit=min(limit, len(kopf))), timeout=_SUCHE_RERANK_BUDGET_S
+            rerank(q, kopf, limit=min(limit, len(kopf)), budget_s=budget_s), timeout=budget_s
         )
     except TimeoutError:
-        log.warning("Reranker exceeded %.0fs in dashboard search; returning fused order", _SUCHE_RERANK_BUDGET_S)
+        log.warning("Reranker exceeded %.0fs in dashboard search; returning fused order", budget_s)
         return memories
     except Exception:
         log.exception("Reranker failed in dashboard search; returning unranked")
@@ -1092,13 +1098,9 @@ async def api_brief(request: Request) -> JSONResponse:
         # M2 fix (2026-08-11): this path served RAW hybrid rank — injection
         # precision measured 0.20 (v2 era) and 0.225 (v3, trust floor alone:
         # trust ≠ relevance). The cross-encoder is what makes top-K precise;
-        # ~0.3-0.9s for ≤15 docs on the pinned GPU reranker stays inside the
-        # hook's 3s curl budget. Rerank failure degrades to hybrid order.
-        try:
-            from nobrainr.services.reranker import rerank as _rerank
-            hit_pool = await _rerank(q, hit_pool, limit=n_mem)
-        except Exception:
-            pass
+        # Without its own budget the server kept scoring long after the hook
+        # had hung up. Too slow or failed: hybrid order.
+        hit_pool = await _rerank_im_budget(q, hit_pool, n_mem, _BRIEF_RERANK_BUDGET_S)
         memories = hit_pool[:n_mem]
     except Exception:
         pass  # cards alone still brief the agent
