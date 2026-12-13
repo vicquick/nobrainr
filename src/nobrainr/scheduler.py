@@ -220,6 +220,38 @@ class Scheduler:
         self._llm_jobs_paused = False
         self._llm_semaphore = asyncio.Semaphore(settings.scheduler_llm_concurrency)
 
+    async def load_pause(self) -> None:
+        """Take over the pause from before the restart."""
+        try:
+            pool = await queries.get_pool()
+            async with pool.acquire() as conn:
+                paused = await conn.fetchval("SELECT llm_jobs_paused FROM scheduler_state")
+        except Exception:
+            logger.exception("scheduler pause state not readable, LLM jobs will run")
+            return
+        if paused:  # never clear: a pause set while this read was running must hold
+            self._llm_jobs_paused = True
+            logger.warning("LLM jobs stay paused (set before the restart); resume via /api/scheduler/resume")
+
+    async def set_pause(self, paused: bool) -> bool:
+        """Pause or resume the LLM jobs now; returns whether the state was saved for the next start."""
+        self._llm_jobs_paused = paused
+        try:
+            pool = await queries.get_pool()
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO scheduler_state (llm_jobs_paused) VALUES ($1)
+                    ON CONFLICT (id) DO UPDATE
+                    SET llm_jobs_paused = EXCLUDED.llm_jobs_paused, updated_at = now()
+                    """,
+                    paused,
+                )
+        except Exception:
+            logger.exception("scheduler pause state not saved")
+            return False
+        return True
+
     @property
     def running(self) -> bool:
         return self._running
@@ -259,6 +291,8 @@ class Scheduler:
 
         self._tasks_pre = [
             asyncio.create_task(_close_orphan_runs()),
+            # Jobs wait out their initial delay first, so this is read before any of them starts.
+            asyncio.create_task(self.load_pause()),
             asyncio.create_task(gpu_yield_poll_loop()),
         ]
 

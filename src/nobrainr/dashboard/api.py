@@ -856,6 +856,7 @@ async def api_scheduler(request: Request) -> JSONResponse:
     return JSONResponse({
         "scheduler_running": scheduler.running,
         "scheduler_enabled": settings.scheduler_enabled,
+        "llm_jobs_paused": scheduler._llm_jobs_paused,
         "maintenance_interval_hours": settings.maintenance_interval_hours,
         "feedback_interval_hours": settings.feedback_interval_hours,
         "jobs": jobs,
@@ -878,10 +879,13 @@ async def api_scheduler_pause(request: Request) -> JSONResponse:
 
     if not scheduler.running:
         return JSONResponse({"ok": False, "message": "Scheduler not running"})
-    if scheduler._llm_jobs_paused:
-        return JSONResponse({"ok": False, "message": "LLM jobs already paused"})
-    scheduler._llm_jobs_paused = True
-    return JSONResponse({"ok": True, "message": "Scheduler LLM jobs paused (queue worker still active)"})
+    already = scheduler._llm_jobs_paused
+    saved = await scheduler.set_pause(True)
+    if already:
+        return JSONResponse({"ok": False, "message": "LLM jobs already paused", "saved": saved})
+    return JSONResponse({
+        "ok": True, "message": "Scheduler LLM jobs paused (queue worker still active)", "saved": saved,
+    })
 
 
 async def api_scheduler_resume(request: Request) -> JSONResponse:
@@ -892,10 +896,11 @@ async def api_scheduler_resume(request: Request) -> JSONResponse:
         # Full cold-start path: scheduler was fully stopped (not soft-paused)
         scheduler.start()
         return JSONResponse({"ok": True, "message": "Scheduler started"})
-    if not scheduler._llm_jobs_paused:
-        return JSONResponse({"ok": False, "message": "LLM jobs already running"})
-    scheduler._llm_jobs_paused = False
-    return JSONResponse({"ok": True, "message": "Scheduler LLM jobs resumed"})
+    already = not scheduler._llm_jobs_paused
+    saved = await scheduler.set_pause(False)
+    if already:
+        return JSONResponse({"ok": False, "message": "LLM jobs already running", "saved": saved})
+    return JSONResponse({"ok": True, "message": "Scheduler LLM jobs resumed", "saved": saved})
 
 
 async def api_scheduler_task_runs(request: Request) -> JSONResponse:

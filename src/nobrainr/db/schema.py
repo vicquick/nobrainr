@@ -1073,6 +1073,13 @@ CREATE TABLE IF NOT EXISTS scheduler_runs (
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- One row: are the LLM jobs paused? Survives a restart (13.12.2026: a deploy dropped the pause).
+CREATE TABLE IF NOT EXISTS scheduler_state (
+    id               boolean     PRIMARY KEY DEFAULT true CHECK (id),
+    llm_jobs_paused  boolean     NOT NULL,
+    updated_at       timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS idx_scheduler_runs_task_recent
     ON scheduler_runs (task_name, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scheduler_runs_status
