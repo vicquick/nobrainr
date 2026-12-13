@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from functools import lru_cache
+from itertools import zip_longest
 
 from nobrainr.config import settings
 
@@ -250,6 +251,16 @@ async def _rerank_http(
     # The cap limits scoring, not the answer: candidates past it follow in
     # their original (RRF) order, so limit=20 still returns 20.
     return (reranked + results[len(capped):])[:limit]
+
+
+def interleave(rounds: list[list]) -> list:
+    """Merge ranked lists: rank 1 of every list, then rank 2, and so on.
+
+    Only the first ``reranker_max_candidates`` results get scored, so a
+    caller that joins several searches must not put one whole search first.
+    """
+    fehlt = object()
+    return [x for rang in zip_longest(*rounds, fillvalue=fehlt) for x in rang if x is not fehlt]
 
 
 async def rerank(

@@ -627,7 +627,7 @@ async def deep_recall_pipeline(
 ) -> dict:
     """Bounded multi-hop search -> LLM bridge refinement -> global cross-encoder rerank."""
     from nobrainr.extraction.llm import side_chat
-    from nobrainr.services.reranker import rerank as _rerank
+    from nobrainr.services.reranker import interleave, rerank as _rerank
 
     hops = max_hops or settings.deep_recall_max_hops
     per_hop = settings.deep_recall_per_hop_limit
@@ -635,6 +635,7 @@ async def deep_recall_pipeline(
 
     seen: dict[str, dict] = {}
     hop_queries: list[str] = [query]
+    rounds: list[list[dict]] = []
     complete = False
 
     for hop in range(max(1, hops)):
@@ -643,11 +644,13 @@ async def deep_recall_pipeline(
         except Exception:
             logger.exception("deep_recall hop %d search failed", hop)
             break
+        rounds.append([])
         for r in res:
             rid = str(r["id"])
             if rid not in seen:
                 r["recall_hop"] = hop
                 seen[rid] = r
+                rounds[-1].append(r)
 
         if hop >= hops - 1 or not seen:
             break
@@ -691,7 +694,7 @@ async def deep_recall_pipeline(
             break
         hop_queries.append(follow)
 
-    union = list(seen.values())
+    union = interleave(rounds)
     if len(union) > limit:
         try:
             union = await asyncio.wait_for(
@@ -870,13 +873,14 @@ async def gather_evidence_pipeline(
 ) -> dict:
     """Bounded agentic loop driving search, read-only SQL, and full-memory reads."""
     from nobrainr.extraction.llm import side_chat
-    from nobrainr.services.reranker import rerank as _rerank
+    from nobrainr.services.reranker import interleave, rerank as _rerank
 
     steps_cap = min(max_steps or settings.evidence_gather_max_steps, 8)
     fn = search_fn or search_memories_pipeline
     pool = await db_pool.get_pool()
 
     seen: dict[str, dict] = {}
+    rounds: list[list[str]] = []
     step_log: list[dict] = []
     observation = "no observations yet"
     notes = ""
@@ -910,7 +914,9 @@ async def gather_evidence_pipeline(
             if picked:
                 full = {rid[:8]: rid for rid in seen}
                 ordered = [full.get(p[:8], p) for p in picked]
-                seen = {rid: seen[rid] for rid in ordered if rid in seen} or seen
+                chosen = {rid: seen[rid] for rid in ordered if rid in seen}
+                if chosen:
+                    seen, rounds = chosen, [list(chosen)]
             step_log.append({"action": "done", "detail": notes[:120]})
             break
 
@@ -922,6 +928,7 @@ async def gather_evidence_pipeline(
             except Exception:
                 observation = "search failed"
                 continue
+            rounds.append([str(r["id"]) for r in res if str(r["id"]) not in seen])
             for r in res:
                 seen.setdefault(str(r["id"]), r)
             observation = "search hits:\n" + "\n".join(
@@ -968,6 +975,8 @@ async def gather_evidence_pipeline(
                 except Exception:
                     m = None
                 if m:
+                    if str(m["id"]) not in seen:
+                        rounds.append([str(m["id"])])
                     seen[str(m["id"])] = {**seen.get(str(m["id"]), {}), **dict(m)}
                     bodies.append(f"[{mid[:8]}] {(m.get('content') or '')[:400]}")
             observation = (
@@ -979,7 +988,7 @@ async def gather_evidence_pipeline(
         else:
             observation = f"unknown action {action!r}"
 
-    evidence = list(seen.values())
+    evidence = [seen[rid] for rid in dict.fromkeys(interleave(rounds))]
     if len(evidence) > limit:
         try:
             evidence = await asyncio.wait_for(
