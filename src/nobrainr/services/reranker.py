@@ -247,7 +247,9 @@ async def _rerank_http(
             _text, meta = passages[idx]
             meta["rerank_score"] = round(float(item[score_key]), 4)
             reranked.append(meta)
-    return reranked
+    # The cap limits scoring, not the answer: candidates past it follow in
+    # their original (RRF) order, so limit=20 still returns 20.
+    return (reranked + results[len(capped):])[:limit]
 
 
 async def rerank(

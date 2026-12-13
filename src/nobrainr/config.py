@@ -334,14 +334,13 @@ class Settings(BaseSettings):
     # gives up and returns pre-rerank order. Keeps interactive search
     # responsive under any batch load.
     reranker_queue_timeout_s: float = 10.0
-    # Max candidates sent to the cross-encoder. 8 was the CPU-era cap
-    # (BGE on CPU Candle = 1-2s/doc). Since llama-swap serves the reranker
-    # GGUF on GPU (measured 2026-07-05: 50 docs in 0.87s via /v1/rerank),
-    # a wide rerank is affordable again — this is the Anthropic recipe's
-    # main quality lever and directly targets the recall@10 regression
-    # (0.70→0.51 as corpus grew 48k→72k). The search_rerank_budget_frac
-    # guard still degrades to RRF order if the GPU is contended.
-    reranker_max_candidates: int = 50
+    # Max candidates sent to the cross-encoder. 8 is the CPU cap: the
+    # reranker runs without a GPU (llama-swap `--device none`, 4 threads),
+    # and at 50 candidates 845 of 1018 calls (2026-12-12/13) failed or
+    # waited out the queue, so the search fell back to RRF order while the
+    # CPU work was spent anyway. On GPU 50 docs took 0.87s (2026-07-05) —
+    # raise to 50 via NOBRAINR_RERANKER_MAX_CANDIDATES if it moves back.
+    reranker_max_candidates: int = 8
     # RRF candidate pool: how many DB results to retrieve per branch before
     # fusion. 6× gives 300 candidates for limit=50 — ample diversity for RRF
     # without forcing the HNSW index to traverse thousands of nodes.
