@@ -367,7 +367,10 @@ async def rerank(
                 return await _rerank_http(query, results, limit)
             except asyncio.CancelledError:
                 # The caller's own budget ran out: too slow, same as a timeout.
-                _pause_http_if_slow("cancelled by its caller", time.monotonic() - start, budget_s)
+                # Queueing ate part of the budget, so only the time the call ran is
+                # proven too short (+0.5s: a 2s budget never runs the full 2s).
+                ran_s = time.monotonic() - start
+                _pause_http_if_slow("cancelled by its caller", ran_s, min(budget_s, ran_s + 0.5))
                 raise
             except Exception as exc:
                 _pause_http_if_slow(f"failed ({type(exc).__name__})", time.monotonic() - start, budget_s)

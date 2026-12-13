@@ -489,7 +489,7 @@ async def search_memories_pipeline(
             from nobrainr.services.reranker import rerank, was_reranked
 
             results = await asyncio.wait_for(
-                rerank(query, results, limit=limit),
+                rerank(query, results, limit=limit, budget_s=remaining),
                 timeout=remaining,
             )
             if not was_reranked(results):
