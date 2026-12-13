@@ -473,6 +473,7 @@ async def reranker_eval() -> dict:
     not_found = 0
     rr_sum = 0.0
     evaluated = 0
+    reranked = 0
     for r in rows:
         target = str(r["memory_id"])
         q = r["query_text"]
@@ -482,8 +483,9 @@ async def reranker_eval() -> dict:
                 embedding=emb, limit=20, threshold=0.2, text_query=q,
             )
             if settings.reranker_enabled and results:
-                from nobrainr.services.reranker import rerank
+                from nobrainr.services.reranker import rerank, was_reranked
                 results = await rerank(q, results, limit=20)
+                reranked += was_reranked(results)
         except Exception:
             continue
         rank = None
@@ -503,6 +505,7 @@ async def reranker_eval() -> dict:
 
     metrics = {
         "queries": evaluated,
+        "reranked": reranked,  # the rest was measured in RRF order
         "recall@1": rank_hits[1] / evaluated if evaluated else 0,
         "recall@3": rank_hits[3] / evaluated if evaluated else 0,
         "recall@10": rank_hits[10] / evaluated if evaluated else 0,

@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from functools import lru_cache
+from itertools import zip_longest
 
 from nobrainr.config import settings
 
@@ -38,6 +40,45 @@ _FLASHRANK_AVAILABLE: bool | None = None
 # Semaphore keeps interactive latency predictable at the cost of a little
 # batch-job throughput. Settable via NOBRAINR_RERANKER_CONCURRENCY.
 _RERANK_SEMAPHORE: asyncio.Semaphore | None = None
+
+# time.monotonic() until which the http reranker is left alone (it was too slow).
+_http_pause_until: float = 0.0
+_http_pause_budget_s: float = 0.0  # callers with this much patience or less are skipped
+_http_skipped: int = 0  # calls answered in RRF order during the pause
+
+
+def _http_paused(budget_s: float) -> bool:
+    """A call that failed after 2s only tells callers who wait no longer than that."""
+    return time.monotonic() < _http_pause_until and budget_s <= _http_pause_budget_s
+
+
+def _pause_http_if_slow(reason: str, ran_s: float, budget_s: float) -> None:
+    """Pause after a call that ran long. A quick error (one text too long, a
+    caller that left at once) says nothing about the next call."""
+    global _http_pause_until, _http_pause_budget_s, _http_skipped
+    if ran_s < settings.reranker_pause_min_run_s:
+        return
+    if time.monotonic() < _http_pause_until:
+        budget_s = max(budget_s, _http_pause_budget_s)
+    _http_pause_budget_s = budget_s
+    _http_pause_until = time.monotonic() + settings.reranker_pause_after_failure_s
+    logger.warning(
+        "http reranker %s after %.1fs — callers with a budget up to %.0fs get RRF order for %.0fs"
+        " (%d calls skipped in the pause before)",
+        reason, ran_s, budget_s, settings.reranker_pause_after_failure_s, _http_skipped,
+    )
+    _http_skipped = 0
+
+
+def _skip_http(results: list[dict], limit: int) -> list[dict]:
+    global _http_skipped
+    _http_skipped += 1
+    return results[:limit]
+
+
+def was_reranked(results: list[dict]) -> bool:
+    """False when rerank() fell back to the original order."""
+    return bool(results) and "rerank_score" in results[0]
 
 
 def _get_rerank_semaphore() -> asyncio.Semaphore:
@@ -247,7 +288,19 @@ async def _rerank_http(
             _text, meta = passages[idx]
             meta["rerank_score"] = round(float(item[score_key]), 4)
             reranked.append(meta)
-    return reranked
+    # The cap limits scoring, not the answer: candidates past it follow in
+    # their original (RRF) order, so limit=20 still returns 20.
+    return (reranked + results[len(capped):])[:limit]
+
+
+def interleave(rounds: list[list]) -> list:
+    """Merge ranked lists: rank 1 of every list, then rank 2, and so on.
+
+    Only the first ``reranker_max_candidates`` results get scored, so a
+    caller that joins several searches must not put one whole search first.
+    """
+    fehlt = object()
+    return [x for rang in zip_longest(*rounds, fillvalue=fehlt) for x in rang if x is not fehlt]
 
 
 async def rerank(
@@ -255,8 +308,12 @@ async def rerank(
     results: list[dict],
     *,
     limit: int = 10,
+    budget_s: float | None = None,
 ) -> list[dict]:
     """Rerank search results using a cross-encoder.
+
+    ``budget_s`` is how long the caller waits before it cancels; leave it out
+    when that is longer than ``reranker_http_timeout_s``.
 
     Backend selection is controlled by ``NOBRAINR_RERANKER_BACKEND``:
 
@@ -272,6 +329,11 @@ async def rerank(
         return results[:limit]
 
     backend = (settings.reranker_backend or "sentence-transformers").lower()
+
+    pausable = backend == "http" and not settings.reranker_inprocess_fallback
+    budget_s = min(budget_s or settings.reranker_http_timeout_s, settings.reranker_http_timeout_s)
+    if pausable and _http_paused(budget_s):
+        return _skip_http(results, limit)
 
     # Serialize CPU-heavy reranker work so batch jobs (eval sweeps, LLM
     # scheduler jobs with rerank fallback) can't starve interactive
@@ -298,9 +360,20 @@ async def rerank(
         # Remote TEI sidecar — primary path when reranker_backend="http".
         # Keeps the backend image thin; model updates decouple from deploys.
         if backend == "http":
+            if pausable and _http_paused(budget_s):  # a call ahead of us in the queue just failed
+                return _skip_http(results, limit)
+            start = time.monotonic()
             try:
                 return await _rerank_http(query, results, limit)
-            except Exception:
+            except asyncio.CancelledError:
+                # The caller's own budget ran out: too slow, same as a timeout.
+                # Queueing ate part of the budget, so only the time the call ran is
+                # proven too short (+0.5s: a 2s budget never runs the full 2s).
+                ran_s = time.monotonic() - start
+                _pause_http_if_slow("cancelled by its caller", ran_s, min(budget_s, ran_s + 0.5))
+                raise
+            except Exception as exc:
+                _pause_http_if_slow(f"failed ({type(exc).__name__})", time.monotonic() - start, budget_s)
                 if not settings.reranker_inprocess_fallback:
                     # One transient sidecar failure must NOT lazy-load a
                     # 2GB CrossEncoder into this process (killed the eval
