@@ -1,16 +1,22 @@
 name: CI
 
-# Trigger only on PR review and feature-branch development.
+# Runs once per push to an open PR. There is no `push` trigger: with one, every
+# push to a PR branch ran the whole CI twice. For a branch without a PR:
+# `gh workflow run CI --ref <branch>`.
 # Direct pushes to `main` skip CI by design — Coolify auto-deploys main,
 # so anything that reaches main has already been gated by a PR run.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push makes the running check worthless — stop it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # All jobs run on the dedicated self-hosted runner registered to this
 # repo. The `if:` guard below makes fork PRs skip
