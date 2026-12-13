@@ -3908,14 +3908,6 @@ async def compute_entity_specificity() -> dict:
     """
     pool = await get_pool()
     async with pool.acquire() as conn:
-        # Self-healing: add column if it doesn't exist
-        await conn.execute("""
-            DO $$ BEGIN
-                ALTER TABLE entities ADD COLUMN IF NOT EXISTS specificity float;
-            EXCEPTION WHEN duplicate_column THEN NULL;
-            END $$;
-        """)
-
         total_memories = await conn.fetchval("SELECT count(*) FROM memories")
         if total_memories == 0:
             return {"updated": 0, "total_memories_base": 0}
@@ -3943,12 +3935,6 @@ async def compute_entity_specificity() -> dict:
             total_memories,
         )
         updated = int(result.split()[-1]) if result else 0
-
-        # Create index for specificity-aware queries
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_entities_specificity
-            ON entities (specificity) WHERE specificity IS NOT NULL
-        """)
 
         return {"updated": updated, "total_memories_base": total_memories}
 

@@ -396,27 +396,6 @@ async def fact_extraction() -> dict:
 
     # Find memories without facts
     async with pool.acquire() as conn:
-        # Auto-create table if not exists. Canonical schema lives in
-        # db/schema.py — keep this DDL in sync (embedding_model added
-        # 2026-04-09 so the embedding-safeguard works across re-embeds).
-        await conn.execute(f"""
-            CREATE TABLE IF NOT EXISTS memory_facts (
-                id UUID PRIMARY KEY DEFAULT uuidv7(),
-                memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-                content TEXT NOT NULL,
-                embedding vector(1024),
-                embedding_model text DEFAULT '{settings.embedding_model}',
-                quality_score REAL,
-                created_at TIMESTAMPTZ DEFAULT now()
-            )
-        """)
-        await conn.execute(
-            f"""ALTER TABLE memory_facts
-                ADD COLUMN IF NOT EXISTS embedding_model text
-                DEFAULT '{settings.embedding_model}'"""
-        )
-        await conn.execute("CREATE INDEX IF NOT EXISTS idx_facts_memory ON memory_facts(memory_id)")
-
         rows = await conn.fetch("""
             SELECT m.id, m.content, m.summary
             FROM memories m

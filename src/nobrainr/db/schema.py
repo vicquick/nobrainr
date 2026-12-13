@@ -228,6 +228,14 @@ CREATE TABLE IF NOT EXISTS entities (
     updated_at      timestamptz DEFAULT now()
 );
 
+-- Columns written by the graph jobs (recompute_specificity, communities). Added here, once
+-- at start, never by the jobs: ADD COLUMN IF NOT EXISTS locks the whole table even when
+-- the column exists (13.12.2026: all reads of entities hung behind a job).
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS specificity float;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS community_id integer;
+CREATE INDEX IF NOT EXISTS idx_entities_specificity
+    ON entities (specificity) WHERE specificity IS NOT NULL;
+
 -- Unique constraint on canonical entity identity
 DO $$ BEGIN
     IF NOT EXISTS (

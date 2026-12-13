@@ -288,10 +288,6 @@ async def detect_communities(
     # scan's whole duration.
     WRITE_BACK_BATCH = 2000
     async with pool.acquire() as conn:
-        await conn.execute(
-            "ALTER TABLE entities ADD COLUMN IF NOT EXISTS community_id integer"
-        )
-
         if community_assignments:
             pairs = []
             for node_id_str, comm_id in community_assignments.items():
