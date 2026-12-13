@@ -1,5 +1,6 @@
 """The candidate cap limits what is scored, not how many results come back."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -8,6 +9,12 @@ import pytest
 
 from nobrainr.config import settings
 from nobrainr.services import reranker, retrieval, search_enhancements
+
+
+@pytest.fixture(autouse=True)
+def keine_pause(monkeypatch):
+    monkeypatch.setattr(reranker, "_http_pause_until", 0.0)
+    monkeypatch.setattr(reranker, "_RERANK_SEMAPHORE", None)
 
 
 @pytest.fixture
@@ -121,3 +128,46 @@ async def test_graph_search_scores_every_entity(best_wins):
     ):
         out = await search_enhancements.graph_search("frage", limit=8)
     assert out["memories"][0]["id"] == "best"
+
+
+# ── A reranker that is too slow is left alone for a while
+
+
+@pytest.fixture
+def langsam(monkeypatch):
+    """Count calls to a reranker that never answers in time."""
+    rufe = []
+
+    async def zu_langsam(query, results, limit):
+        rufe.append(query)
+        await asyncio.sleep(0.05)
+        raise httpx.ReadTimeout("too slow")
+
+    monkeypatch.setattr(reranker, "_rerank_http", zu_langsam)
+    monkeypatch.setattr(settings, "reranker_backend", "http")
+    monkeypatch.setattr(settings, "reranker_inprocess_fallback", False)
+    return rufe
+
+
+async def test_failure_pauses_the_reranker_then_it_is_tried_again(langsam, monkeypatch):
+    treffer = _treffer(5)
+    assert await reranker.rerank("eins", treffer, limit=3) == treffer[:3]
+    assert await reranker.rerank("zwei", treffer, limit=3) == treffer[:3]
+    assert langsam == ["eins"]
+
+    monkeypatch.setattr(reranker, "_http_pause_until", 0.0)  # pause is over
+    await reranker.rerank("drei", treffer, limit=3)
+    assert langsam == ["eins", "drei"]
+
+
+async def test_callers_own_timeout_pauses_too(langsam):
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(reranker.rerank("eins", _treffer(5), limit=3), timeout=0.01)
+    await reranker.rerank("zwei", _treffer(5), limit=3)
+    assert langsam == ["eins"]
+
+
+async def test_queued_calls_skip_once_the_one_ahead_failed(langsam, monkeypatch):
+    monkeypatch.setattr(settings, "reranker_concurrency", 1)
+    await asyncio.gather(*(reranker.rerank(str(i), _treffer(5), limit=3) for i in range(4)))
+    assert langsam == ["0"]
