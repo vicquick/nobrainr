@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+# Stop outdated PR runs only; a scan of main always finishes.
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     # vic 24.11.2026 (ceo 01a20c77): keine GitHub-gehosteten Jobs mehr — eigener Runner; Fork-PRs nie auf eigenen Runner
