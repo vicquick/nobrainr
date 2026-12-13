@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from functools import lru_cache
+from itertools import zip_longest
 
 from nobrainr.config import settings
 
@@ -38,6 +40,18 @@ _FLASHRANK_AVAILABLE: bool | None = None
 # Semaphore keeps interactive latency predictable at the cost of a little
 # batch-job throughput. Settable via NOBRAINR_RERANKER_CONCURRENCY.
 _RERANK_SEMAPHORE: asyncio.Semaphore | None = None
+
+# time.monotonic() until which the http reranker is left alone (it was too slow).
+_http_pause_until: float = 0.0
+
+
+def _http_paused() -> bool:
+    return time.monotonic() < _http_pause_until
+
+
+def _pause_http() -> None:
+    global _http_pause_until
+    _http_pause_until = time.monotonic() + settings.reranker_pause_after_failure_s
 
 
 def _get_rerank_semaphore() -> asyncio.Semaphore:
@@ -247,7 +261,19 @@ async def _rerank_http(
             _text, meta = passages[idx]
             meta["rerank_score"] = round(float(item[score_key]), 4)
             reranked.append(meta)
-    return reranked
+    # The cap limits scoring, not the answer: candidates past it follow in
+    # their original (RRF) order, so limit=20 still returns 20.
+    return (reranked + results[len(capped):])[:limit]
+
+
+def interleave(rounds: list[list]) -> list:
+    """Merge ranked lists: rank 1 of every list, then rank 2, and so on.
+
+    Only the first ``reranker_max_candidates`` results get scored, so a
+    caller that joins several searches must not put one whole search first.
+    """
+    fehlt = object()
+    return [x for rang in zip_longest(*rounds, fillvalue=fehlt) for x in rang if x is not fehlt]
 
 
 async def rerank(
@@ -272,6 +298,10 @@ async def rerank(
         return results[:limit]
 
     backend = (settings.reranker_backend or "sentence-transformers").lower()
+
+    pausable = backend == "http" and not settings.reranker_inprocess_fallback
+    if pausable and _http_paused():
+        return results[:limit]
 
     # Serialize CPU-heavy reranker work so batch jobs (eval sweeps, LLM
     # scheduler jobs with rerank fallback) can't starve interactive
@@ -298,9 +328,16 @@ async def rerank(
         # Remote TEI sidecar — primary path when reranker_backend="http".
         # Keeps the backend image thin; model updates decouple from deploys.
         if backend == "http":
+            if pausable and _http_paused():  # a call ahead of us in the queue just failed
+                return results[:limit]
             try:
                 return await _rerank_http(query, results, limit)
+            except asyncio.CancelledError:
+                # The caller's own budget ran out: too slow, same as a timeout.
+                _pause_http()
+                raise
             except Exception:
+                _pause_http()
                 if not settings.reranker_inprocess_fallback:
                     # One transient sidecar failure must NOT lazy-load a
                     # 2GB CrossEncoder into this process (killed the eval
@@ -309,7 +346,8 @@ async def rerank(
                     # everywhere else; use it here too.
                     logger.warning(
                         "http reranker failed and in-process fallback is "
-                        "disabled — returning RRF order"
+                        "disabled — returning RRF order, next try in %.0fs",
+                        settings.reranker_pause_after_failure_s,
                     )
                     return results[:limit]
                 logger.exception(

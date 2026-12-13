@@ -309,7 +309,13 @@ class Settings(BaseSettings):
     # `mcp` network (alias `reranker`). Override with NOBRAINR_RERANKER_URL
     # if routing differs per deploy.
     reranker_url: str = "http://reranker:80"
-    reranker_http_timeout_s: float = 30.0
+    # Measured 2026-12-13 on the CPU reranker at host load 65: 1 doc 5s, 4 docs
+    # 20s, 8 docs 66s. A longer wait does not save the call, it only burns CPU
+    # (the reranker drops the rest of a request once the client hangs up).
+    reranker_http_timeout_s: float = 8.0
+    # After a failed or cancelled call, skip the reranker for this long and
+    # serve RRF order at once. 0 = always try.
+    reranker_pause_after_failure_s: float = 300.0
     # 2026-05-06 default swap: Qwen3-Reranker-0.6B (Apr 2026) beats
     # BGE-reranker-v2-m3 on every MTEB benchmark category — 65.80 vs
     # 57.03 on MTEB-R, 73.42 vs 41.38 on MTEB-Code. Drop-in compatible
@@ -334,14 +340,13 @@ class Settings(BaseSettings):
     # gives up and returns pre-rerank order. Keeps interactive search
     # responsive under any batch load.
     reranker_queue_timeout_s: float = 10.0
-    # Max candidates sent to the cross-encoder. 8 was the CPU-era cap
-    # (BGE on CPU Candle = 1-2s/doc). Since llama-swap serves the reranker
-    # GGUF on GPU (measured 2026-07-05: 50 docs in 0.87s via /v1/rerank),
-    # a wide rerank is affordable again — this is the Anthropic recipe's
-    # main quality lever and directly targets the recall@10 regression
-    # (0.70→0.51 as corpus grew 48k→72k). The search_rerank_budget_frac
-    # guard still degrades to RRF order if the GPU is contended.
-    reranker_max_candidates: int = 50
+    # Max candidates sent to the cross-encoder. 8 is the CPU cap: the
+    # reranker runs without a GPU (llama-swap `--device none`, 4 threads),
+    # and at 50 candidates 845 of 1018 calls (2026-12-12/13) failed or
+    # waited out the queue, so the search fell back to RRF order while the
+    # CPU work was spent anyway. On GPU 50 docs took 0.87s (2026-07-05) —
+    # raise to 50 via NOBRAINR_RERANKER_MAX_CANDIDATES if it moves back.
+    reranker_max_candidates: int = 8
     # RRF candidate pool: how many DB results to retrieve per branch before
     # fusion. 6× gives 300 candidates for limit=50 — ample diversity for RRF
     # without forcing the HNSW index to traverse thousands of nodes.

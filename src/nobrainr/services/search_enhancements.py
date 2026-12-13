@@ -253,14 +253,12 @@ async def graph_search(
         return {"memories": [], "entities": [], "relationships": []}
 
     # Step 2: Traverse graph to get neighborhood
-    all_entity_ids = set()
     all_relationships = []
     entity_details = {}
 
     for entity in entity_results:
         eid = entity["id"]
         ename = entity.get("name", "")
-        all_entity_ids.add(eid)
         entity_details[eid] = entity
 
         try:
@@ -268,7 +266,6 @@ async def graph_search(
             for node in graph.get("nodes", []):
                 nid = node.get("id")
                 if nid:
-                    all_entity_ids.add(nid)
                     if nid not in entity_details:
                         entity_details[nid] = node
             for edge in graph.get("edges", []):
@@ -278,9 +275,12 @@ async def graph_search(
 
     # Step 3: Collect memories linked to all discovered entities
     memory_ids_seen = set()
-    memories = []
+    per_entity: list[list[dict]] = []
+    # Entities found by the query first, then their neighbours. Cap to avoid huge queries.
+    entity_ids = list(dict.fromkeys([e["id"] for e in entity_results] + list(entity_details)))[:20]
 
-    for eid in list(all_entity_ids)[:20]:  # Cap to avoid huge queries
+    for eid in entity_ids:
+        per_entity.append([])
         try:
             entity_mems = await db.get_entity_memories(eid)
             for mem in entity_mems:
@@ -290,14 +290,17 @@ async def graph_search(
                     if not include_cold and mem.get("tier", 2) >= 3:
                         continue
                     memory_ids_seen.add(mid)
-                    memories.append(mem)
+                    per_entity[-1].append(mem)
         except Exception:
             continue
+
+    from nobrainr.services.reranker import interleave, rerank
+
+    memories = interleave(per_entity)
 
     # Step 4: Rerank memories by relevance to query
     if settings.reranker_enabled and len(memories) > 1:
         try:
-            from nobrainr.services.reranker import rerank
             memories = await rerank(query, memories, limit=limit)
         except Exception:
             # Fallback: sort by similarity if available, else just truncate
@@ -310,7 +313,7 @@ async def graph_search(
         "memories": memories,
         "entities": [
             entity_details[eid]
-            for eid in list(all_entity_ids)[:20]
+            for eid in entity_ids
             if eid in entity_details
         ],
         "relationships": all_relationships[:50],
