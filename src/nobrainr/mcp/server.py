@@ -3431,7 +3431,7 @@ async def artifact_store(
             bundles (*.dc.html, canvas.json). Max 50 files, 5 MiB total UTF-8.
         summary: Short description indexed for search and shown in listings.
         tags: Optional list of tags.
-        source: Origin ("claude-code", "agy", or "manual").
+        source: Origin ("claude-code", "agy", "codex", or "manual").
         issue_refs: Optional list of issue references, e.g. ["bimavo#8257"].
         metadata: Optional extra metadata (e.g. claude_id_old, claude_id_new, board_order).
         change_note: Optional version changelog note.
@@ -3501,7 +3501,7 @@ async def artifact_list(
     """List stored artifacts with metadata, version info, and available bundle files.
 
     Args:
-        source: Filter by source ("claude-code", "agy", "manual").
+        source: Filter by source ("claude-code", "agy", "codex", "manual").
         tag: Filter by tag.
         issue_ref: Filter by issue reference (e.g. "bimavo#8257").
         content_type: Filter by MIME content_type.
@@ -3532,7 +3532,7 @@ async def artifact_search(
 
     Args:
         query: Natural language or keyword search query.
-        source: Optional source filter ("claude-code", "agy", "manual").
+        source: Optional source filter ("claude-code", "agy", "codex", "manual").
         tag: Optional tag filter.
         issue_ref: Optional issue reference filter.
         limit: Max results (default 10).

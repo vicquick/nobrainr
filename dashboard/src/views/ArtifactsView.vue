@@ -220,7 +220,7 @@
               </button>
 
               <button
-                v-if="viewMode === 'preview' || viewMode === 'canvas'"
+                v-if="(viewMode === 'preview' && !isActiveMarkdown) || viewMode === 'canvas'"
                 type="button"
                 class="pill"
                 :class="{ active: darkPreview }"
@@ -327,13 +327,19 @@
           v-else-if="viewMode === 'preview'"
           class="preview-wrap"
           :class="{
-            'dark-preview': darkPreview,
-            'is-framed': framePreview && !!activeBoardMeta && !isMobile,
+            'dark-preview': darkPreview && !isActiveMarkdown,
+            'is-markdown': isActiveMarkdown,
+            'is-framed': framePreview && !!activeBoardMeta && !isMobile && !isActiveMarkdown,
           }"
         >
           <div v-if="loadingDetail" class="preview-loading">Loading…</div>
+          <!-- v-html is safe: renderMemoryMarkdown pipes through marked + DOMPurify
+               with strict tag/attribute allowlists (no script/iframe/object/form/on*). -->
+          <article v-if="isActiveMarkdown" class="markdown-preview">
+            <div class="markdown-preview-inner cp-prose" v-html="renderedMarkdown" />
+          </article>
           <div
-            v-if="framePreview && activeBoardMeta && !isMobile"
+            v-else-if="framePreview && activeBoardMeta && !isMobile"
             class="preview-frame-shell"
             :style="{
               width: `${activeBoardMeta.w}px`,
@@ -372,6 +378,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/transport'
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue'
+import { renderMemoryMarkdown } from '@/composables/useMarkdown'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { usePersistedBool, usePersistedNumber } from '@/composables/usePersistedRef'
 import { parseDesignCanvas, type DesignCanvas, type DesignCanvasBoard } from '@/utils/designCanvas'
@@ -419,6 +426,7 @@ const sourceOptions = [
   { value: '', label: 'All' },
   { value: 'claude-code', label: 'Claude' },
   { value: 'agy', label: 'agy' },
+  { value: 'codex', label: 'Codex' },
   { value: 'manual', label: 'Manual' },
 ]
 
@@ -579,6 +587,20 @@ const isActiveHtml = computed(() => {
     return low.endsWith('.html') || low.endsWith('.htm')
   }
   return detail.value.content_type === 'text/html'
+})
+
+const isActiveMarkdown = computed(() => {
+  if (!detail.value) return false
+  if (selectedFile.value) {
+    const low = selectedFile.value.toLowerCase()
+    return low.endsWith('.md') || low.endsWith('.markdown')
+  }
+  return detail.value.content_type === 'text/markdown'
+})
+
+const renderedMarkdown = computed(() => {
+  if (!isActiveMarkdown.value) return ''
+  return renderMemoryMarkdown(detail.value?.content ?? '')
 })
 
 // Avoid mounting the iframe before a multi-board artifact's initial board is picked.
@@ -792,7 +814,8 @@ async function loadSelectedDetail(autoPickView = false) {
       }
       picked = picked ?? boards[0] ?? data.available_files.find((f) => f !== 'canvas.json') ?? data.available_files[0]
       selectedFile.value = picked
-      if (viewMode.value === 'source') {
+      const pickedLow = picked.toLowerCase()
+      if (viewMode.value === 'source' || pickedLow.endsWith('.md') || pickedLow.endsWith('.markdown')) {
         try {
           data = await api.getJson<ArtifactDetail>(`/api/artifacts/${encodeURIComponent(slug)}`, {
             params: {
@@ -867,7 +890,8 @@ async function selectBoard(fname: string) {
   }
   const bMeta = designCanvas.value?.boards[fname]
   framePreview.value = !!bMeta && bMeta.w <= 900
-  if (viewMode.value === 'source') {
+  const low = fname.toLowerCase()
+  if (viewMode.value === 'source' || low.endsWith('.md') || low.endsWith('.markdown')) {
     await loadSelectedDetail(false)
   }
 }
@@ -881,7 +905,11 @@ function openBoardFromCanvas(fname: string) {
 
 async function switchViewMode(mode: 'canvas' | 'preview' | 'source') {
   viewMode.value = mode
-  if (mode === 'source' && selectedFile.value && detail.value?.file !== selectedFile.value) {
+  if (
+    (mode === 'source' || (mode === 'preview' && isActiveMarkdown.value)) &&
+    selectedFile.value &&
+    detail.value?.file !== selectedFile.value
+  ) {
     await loadSelectedDetail(false)
   }
 }
@@ -1574,6 +1602,77 @@ onBeforeUnmount(() => {
   font-size: 11px;
 }
 
+.preview-wrap.is-markdown {
+  background: var(--cp-paper);
+}
+
+.markdown-preview {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 28px 32px 48px;
+  background: var(--cp-paper);
+  color: var(--cp-ink);
+  -webkit-overflow-scrolling: touch;
+}
+
+.markdown-preview-inner {
+  max-width: 900px;
+  margin: 0 auto;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.markdown-preview-inner :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 14px;
+}
+
+.markdown-preview-inner :deep(th),
+.markdown-preview-inner :deep(td) {
+  border: 1px solid var(--cp-rule);
+  padding: 7px 11px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-preview-inner :deep(th) {
+  background: var(--cp-paper-raised);
+  color: var(--cp-gold);
+  font-weight: 600;
+}
+
+.markdown-preview-inner :deep(pre) {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--cp-paper-raised);
+  border: 1px solid var(--cp-rule);
+  font-family: var(--cp-font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.markdown-preview-inner :deep(code) {
+  font-family: var(--cp-font-mono);
+  font-size: 0.9em;
+}
+
+.markdown-preview-inner :deep(blockquote) {
+  margin: 1em 0;
+  padding: 6px 14px;
+  border-left: 3px solid var(--cp-gold);
+  background: rgba(var(--cp-gold-rgb, 200, 169, 110), 0.06);
+  color: var(--cp-ink-mute);
+}
+
 .artifact-iframe {
   position: absolute;
   inset: 0;
@@ -1581,6 +1680,9 @@ onBeforeUnmount(() => {
   height: 100%;
   border: 0;
   display: block;
+  /* Prevent Chromium's synthetic text/plain wrapper (color-scheme: light dark)
+     from rendering white text on the white .preview-wrap canvas in dark OS/theme. */
+  color-scheme: light;
 }
 
 .source-view {

@@ -51,6 +51,7 @@ ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset({
 ALLOWED_SOURCES: frozenset[str] = frozenset({
     "claude-code",
     "agy",
+    "codex",
     "manual",
 })
 
