@@ -56,6 +56,54 @@ def test_validate_payload_rejects_bad_slug_and_traversal_filenames():
         validate_payload(slug="ok-slug", title="t", content="x", source="untrusted")
 
 
+def test_validate_payload_accepts_codex_source():
+    slug, title, content, ct, files, source = validate_payload(
+        slug="codex-review",
+        title="Codex Review",
+        content="# Heading\n\nBody",
+        content_type="text/markdown",
+        source="codex",
+    )
+    assert slug == "codex-review"
+    assert ct == "text/markdown"
+    assert source == "codex"
+
+
+def test_api_accepts_codex_source_store_and_list_filter():
+    client = _make_client()
+    fake_res = {
+        "id": "01900000-0000-7000-8000-000000000099",
+        "slug": "codex-note",
+        "title": "Codex Note",
+        "content_type": "text/markdown",
+        "version": 1,
+        "content_hash": "abc",
+        "source": "codex",
+        "status": "created",
+    }
+    with patch("nobrainr.services.artifacts.store_artifact", new=AsyncMock(return_value=fake_res)) as store_mock:
+        resp = client.post(
+            "/api/artifacts",
+            json={
+                "slug": "codex-note",
+                "title": "Codex Note",
+                "content": "# Review",
+                "content_type": "text/markdown",
+                "source": "codex",
+            },
+        )
+        assert resp.status_code == 201
+        assert store_mock.call_args.kwargs["source"] == "codex"
+
+    with patch(
+        "nobrainr.services.artifacts.list_artifacts",
+        new=AsyncMock(return_value={"total": 1, "limit": 50, "offset": 0, "artifacts": [fake_res]}),
+    ) as list_mock:
+        resp = client.get("/api/artifacts?source=codex")
+        assert resp.status_code == 200
+        assert list_mock.call_args.kwargs["source"] == "codex"
+
+
 def test_validate_payload_enforces_utf8_byte_limits():
     # 4-byte emoji: char count < MAX_CONTENT_BYTES, but UTF-8 bytes > MAX_CONTENT_BYTES
     emoji_count = (MAX_CONTENT_BYTES // 4) + 10
