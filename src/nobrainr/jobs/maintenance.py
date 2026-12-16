@@ -434,11 +434,11 @@ async def send_email_digest() -> dict:
 
     return await send_email_digest()
 
-async def send_knowledge_digest() -> dict:
+async def send_knowledge_digest(*, force: bool = False) -> dict:
     """Send daily knowledge digest — insights, memory of the day, progress, bridges."""
     from nobrainr.monitoring import send_knowledge_digest
 
-    return await send_knowledge_digest()
+    return await send_knowledge_digest(force=force)
 
 async def reranker_eval() -> dict:
     """Run offline reranker eval against historical feedback — regression gate.
