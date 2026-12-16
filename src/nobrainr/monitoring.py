@@ -6,8 +6,9 @@ import shutil
 import smtplib
 import socket
 import ssl
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid
 from html import escape
 
 from nobrainr.config import settings
@@ -677,7 +678,35 @@ async def send_email_digest() -> dict:
         }
 
 
-async def send_knowledge_digest() -> dict:
+async def _claim_knowledge_digest(conn, *, force: bool) -> date | None:
+    """Reserve one UTC day across workers, independently of scheduler ticks.
+
+    A scheduler tick can finish successfully even when email is disabled.
+    Record the reservation itself as a separate completed task. Commit before
+    SMTP so a restart after acceptance cannot resend. An ambiguous delivery
+    requires an explicit forced retry.
+    """
+    async with conn.transaction(isolation="read_committed"):
+        # Take the lock in a separate statement: a waiter needs a fresh snapshot
+        # of the preceding worker's committed reservation.
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext('nobrainr.knowledge_digest'))")
+        return await conn.fetchval(
+            """
+            INSERT INTO scheduler_runs (task_name, started_at, finished_at, status)
+            SELECT 'knowledge_digest_claim', statement_timestamp(), statement_timestamp(), 'ok'
+            WHERE $1::boolean OR NOT EXISTS (
+                SELECT 1 FROM scheduler_runs
+                WHERE task_name = 'knowledge_digest_claim'
+                  AND started_at >= date_trunc('day', statement_timestamp(), 'UTC')
+                  AND started_at < date_trunc('day', statement_timestamp(), 'UTC') + interval '24 hours'
+            )
+            RETURNING (started_at AT TIME ZONE 'UTC')::date
+            """,
+            force,
+        )
+
+
+async def send_knowledge_digest(*, force: bool = False) -> dict:
     """Daily knowledge digest — the wonderful one.
 
     Distinct from send_email_digest (which is alerting-only and silent when
@@ -774,9 +803,15 @@ async def send_knowledge_digest() -> dict:
             """
         )
 
-    machine = settings.source_machine or socket.gethostname()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # Query failures must not consume the day's reservation.
+        today = await _claim_knowledge_digest(conn, force=force)
+        if today is None:
+            logger.info("knowledge_digest: already_sent_today (UTC), skipping SMTP")
+            return {
+                "status": "skipped", "reason": "already_sent_today", "skipped": "already_sent_today",
+            }
 
+    machine = settings.source_machine or socket.gethostname()
     parts = [f"<h2 style='color:#222'>Knowledge digest · {today}</h2>"]
     if recent_insights:
         parts.append("<h3>✦ Insights from the last 24h</h3><ul>")
@@ -871,6 +906,8 @@ def _send_smtp(subject: str, body: str) -> None:
     the socket goes to monitoring_smtp_connect_host.
     """
     msg = MIMEText(body, "html", "utf-8")
+    msg["Date"] = formatdate(usegmt=True)
+    msg["Message-ID"] = make_msgid()
     msg["Subject"] = subject
     msg["From"] = settings.monitoring_smtp_from or settings.monitoring_smtp_user
     msg["To"] = settings.monitoring_smtp_to
