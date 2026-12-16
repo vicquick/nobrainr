@@ -255,6 +255,7 @@ const navLinks = [
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
+  color: inherit;
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;

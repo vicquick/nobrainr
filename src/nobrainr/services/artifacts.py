@@ -212,22 +212,55 @@ def compute_content_hash(
     return h.hexdigest()
 
 
+_DOWNLOAD_EXTENSIONS: dict[str, str] = {
+    "text/html": ".html",
+    "text/markdown": ".md",
+    "image/svg+xml": ".svg",
+    "application/json": ".json",
+    "application/vnd.ant.react": ".tsx",
+    "text/plain": ".txt",
+}
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def build_download_filename(
+    slug: str,
+    content_type: str,
+    selected_file: str | None = None,
+) -> str:
+    """Build a safe ASCII download filename for an artifact or bundled file."""
+    safe_slug = _SAFE_FILENAME_RE.sub("-", slug.strip()).strip(".-") or "artifact"
+    if selected_file:
+        base = selected_file.rsplit("/", 1)[-1].strip()
+        safe_base = _SAFE_FILENAME_RE.sub("-", base).strip(".-")
+        if safe_base:
+            if safe_base.lower().startswith(safe_slug.lower()):
+                return safe_base
+            return f"{safe_slug}-{safe_base}"
+    ext = _DOWNLOAD_EXTENSIONS.get(content_type, ".txt")
+    return f"{safe_slug}{ext}"
+
+
 def build_raw_headers(
     content_type: str,
     *,
     interactive_requested: bool = False,
     sec_fetch_dest: str | None = None,
+    download_filename: str | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Return (media_type_with_charset, security_headers) for /api/artifacts/{slug}/raw.
 
     Double-gates interactive JS: ONLY active when content_type == "text/html"
-    AND Sec-Fetch-Dest == "iframe". All other cases (top-level document
-    navigation, SVG, Markdown, React source, JSON, plain text) stay strictly
-    static with script-src 'none'.
+    AND Sec-Fetch-Dest == "iframe" AND not a file download. All other cases
+    (top-level document navigation, downloads, SVG, Markdown, React source,
+    JSON, plain text) stay strictly static with script-src 'none'.
     """
     is_iframe = (sec_fetch_dest or "").strip().lower() == "iframe"
     allow_interactive = bool(
-        interactive_requested and content_type == "text/html" and is_iframe
+        not download_filename
+        and interactive_requested
+        and content_type == "text/html"
+        and is_iframe
     )
 
     if content_type == "text/html":
@@ -247,6 +280,9 @@ def build_raw_headers(
         "Cache-Control": "no-store",
         "Vary": "Sec-Fetch-Dest",
     }
+    if download_filename:
+        safe_dl = _SAFE_FILENAME_RE.sub("-", download_filename).strip(".-") or "artifact.txt"
+        headers["Content-Disposition"] = f'attachment; filename="{safe_dl}"'
     return media_type, headers
 
 
@@ -318,6 +354,8 @@ def _format_artifact_row(
         "metadata": meta_raw,
         "available_files": available_files,
         "memory_id": str(row["memory_id"]) if row.get("memory_id") else None,
+        "pinned": bool(row.get("pinned", False)),
+        "pinned_at": row["pinned_at"].isoformat() if hasattr(row.get("pinned_at"), "isoformat") else row.get("pinned_at"),
         "preview_url": f"/artifacts/{slug}",
         "raw_url": f"/api/artifacts/{slug}/raw",
         "created_at": row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else row["created_at"],
@@ -653,6 +691,45 @@ async def list_artifact_versions(slug: str) -> list[dict[str, Any]] | None:
     ]
 
 
+async def set_artifact_pinned(
+    slug: str,
+    *,
+    pinned: bool | None = None,
+) -> dict[str, Any] | None:
+    """Pin, unpin, or toggle pin state on an artifact without bumping its version."""
+    slug = validate_slug(slug)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        if pinned is None:
+            row = await conn.fetchrow(
+                """
+                UPDATE artifacts
+                SET pinned = NOT pinned,
+                    pinned_at = CASE WHEN NOT pinned THEN now() ELSE NULL END
+                WHERE slug = $1
+                RETURNING *
+                """,
+                slug,
+            )
+        else:
+            row = await conn.fetchrow(
+                """
+                UPDATE artifacts
+                SET pinned = $2,
+                    pinned_at = CASE WHEN $2 THEN now() ELSE NULL END
+                WHERE slug = $1
+                RETURNING *
+                """,
+                slug,
+                bool(pinned),
+            )
+    if row is None:
+        return None
+    out = _format_artifact_row(dict(row), include_content=False)
+    publish("artifact_pinned", {"slug": slug, "pinned": out["pinned"]})
+    return out
+
+
 async def list_artifacts(
     *,
     source: str | None = None,
@@ -693,10 +770,10 @@ async def list_artifacts(
             f"""
             SELECT id, slug, title, content_type, files, version, content_hash,
                    summary, tags, source, issue_refs, metadata, memory_id,
-                   created_at, updated_at
+                   pinned, pinned_at, created_at, updated_at
             FROM artifacts
             WHERE {where}
-            ORDER BY updated_at DESC
+            ORDER BY pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC
             LIMIT ${idx} OFFSET ${idx + 1}
             """,
             *params, limit, offset,
@@ -769,7 +846,7 @@ async def search_artifacts(
     sql = f"""
         SELECT id, slug, title, content_type, files, version, content_hash,
                summary, tags, source, issue_refs, metadata, memory_id,
-               created_at, updated_at,
+               pinned, pinned_at, created_at, updated_at,
                (0.65 * ({vec_expr}) + 0.35 * LEAST(1.0, ({fts_expr})) + ({ilike_expr})) AS similarity
         FROM artifacts
         WHERE {where}
@@ -780,7 +857,7 @@ async def search_artifacts(
               OR title ILIKE '%' || $1 || '%'
               OR COALESCE(summary, '') ILIKE '%' || $1 || '%'
           )
-        ORDER BY similarity DESC, updated_at DESC
+        ORDER BY pinned DESC, similarity DESC, updated_at DESC
         LIMIT ${idx}
     """
     params.append(limit)
