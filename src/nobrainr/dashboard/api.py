@@ -3355,13 +3355,14 @@ async def api_artifact_versions(request: Request) -> JSONResponse:
 
 async def api_artifact_raw(request: Request) -> Response:
     """Serve raw artifact preview with strict HTTP CSP sandbox headers (opaque null origin)."""
-    from nobrainr.services.artifacts import build_raw_headers, get_artifact
+    from nobrainr.services.artifacts import build_download_filename, build_raw_headers, get_artifact
 
     slug = request.path_params["slug"]
     qp = request.query_params
     version = _parse_optional_int(qp.get("version"), "version")
     selected_file = (qp.get("file") or "").strip() or None
     interactive_requested = (qp.get("interactive") or "0").strip().lower() in ("1", "true", "yes")
+    download_requested = (qp.get("download") or "0").strip().lower() in ("1", "true", "yes")
 
     try:
         art = await get_artifact(
@@ -3387,10 +3388,16 @@ async def api_artifact_raw(request: Request) -> Response:
         else:
             eff_content_type = "text/plain"
 
+    download_filename = (
+        build_download_filename(art["slug"], art["content_type"], selected_file)
+        if download_requested
+        else None
+    )
     media_type, headers = build_raw_headers(
         eff_content_type,
         interactive_requested=interactive_requested,
         sec_fetch_dest=request.headers.get("sec-fetch-dest"),
+        download_filename=download_filename,
     )
     return Response(
         content=(art.get("content") or "").encode("utf-8"),
@@ -3399,10 +3406,39 @@ async def api_artifact_raw(request: Request) -> Response:
     )
 
 
+async def api_artifact_pin(request: Request) -> JSONResponse:
+    """PATCH/POST /api/artifacts/{slug}/pin — pin, unpin, or toggle artifact pin state."""
+    from nobrainr.services.artifacts import set_artifact_pinned
+
+    slug = request.path_params["slug"]
+    pinned: bool | None = None
+    raw_body = await request.body()
+    if raw_body and raw_body.strip():
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BadParam("Invalid JSON body") from exc
+        if not isinstance(body, dict):
+            raise BadParam("JSON body must be an object")
+        if "pinned" in body and body["pinned"] is not None:
+            if not isinstance(body["pinned"], bool):
+                raise BadParam("pinned must be a boolean")
+            pinned = body["pinned"]
+
+    try:
+        art = await set_artifact_pinned(slug, pinned=pinned)
+    except ValueError as exc:
+        raise BadParam(str(exc)) from exc
+    if art is None:
+        return JSONResponse({"error": f"Artifact {slug!r} not found"}, status_code=404)
+    return JSONResponse(art)
+
+
 api_routes += [
     Route("/api/artifacts", api_artifacts_list, methods=["GET"]),
     Route("/api/artifacts", api_artifacts_store, methods=["POST"]),
     Route("/api/artifacts/{slug}", api_artifact_detail, methods=["GET"]),
+    Route("/api/artifacts/{slug}/pin", api_artifact_pin, methods=["PATCH", "POST"]),
     Route("/api/artifacts/{slug}/versions", api_artifact_versions, methods=["GET"]),
     Route("/api/artifacts/{slug}/raw", api_artifact_raw, methods=["GET"]),
 ]

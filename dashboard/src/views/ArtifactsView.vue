@@ -49,7 +49,7 @@
           v-for="item in artifacts"
           :key="item.slug"
           class="artifact-item"
-          :class="{ active: selectedSlug === item.slug }"
+          :class="{ active: selectedSlug === item.slug, pinned: !!item.pinned }"
           role="button"
           tabindex="0"
           @click="selectArtifact(item.slug)"
@@ -59,6 +59,27 @@
           <div class="item-top">
             <span class="item-title">{{ item.title }}</span>
             <span class="item-right">
+              <button
+                type="button"
+                class="star-btn"
+                :class="{ pinned: !!item.pinned }"
+                :aria-pressed="!!item.pinned"
+                :aria-label="item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`"
+                :title="item.pinned ? 'Unpin artifact' : 'Pin artifact to top'"
+                @click.stop="togglePin(item.slug)"
+                @keydown.enter.stop
+                @keydown.space.stop
+              >
+                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                  <polygon
+                    points="12 2.5 15.09 8.76 22 9.77 17 14.64 18.18 21.52 12 18.27 5.82 21.52 7 14.64 2 9.77 8.91 8.76 12 2.5"
+                    :fill="item.pinned ? 'currentColor' : 'none'"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
               <span class="item-ver">v{{ item.version }}</span>
               <span class="item-arrow" aria-hidden="true">→</span>
             </span>
@@ -156,11 +177,11 @@
 
               <label v-if="versions.length > 0" class="ver-select-label ver-chip-wrap">
                 <span class="sr-only">Version</span>
-                <!-- Closed state shows only "v2"; the opened list keeps the full
-                     "v2 (latest) · date" lines. The native select sits invisibly on
-                     top of the chip, so tap/keyboard still open the system picker. -->
-                <span class="folio-select ver-chip" aria-hidden="true">v{{ selectedVersion }}</span>
-                <select v-model.number="selectedVersion" class="folio-select ver-chip-select" @change="onVersionChange">
+                <!-- Closed state shows only "v2" using the same .pill chrome as all
+                     other toolbar controls; the native select sits invisibly on top so
+                     tap/keyboard still open the system picker. -->
+                <span class="pill ver-chip" aria-hidden="true">v{{ selectedVersion }}</span>
+                <select v-model.number="selectedVersion" class="ver-chip-select" @change="onVersionChange">
                   <option v-for="v in versions" :key="v.version" :value="v.version">
                     v{{ v.version }}{{ v.version === latestVersion ? ' (latest)' : '' }} · {{ formatDate(v.created_at) }}
                   </option>
@@ -195,14 +216,18 @@
                 </button>
               </div>
 
-              <label
+              <button
                 v-if="(viewMode === 'preview' && isActiveHtml) || viewMode === 'canvas'"
-                class="interactive-toggle"
+                type="button"
+                class="pill interactive-pill"
+                :class="{ on: interactiveMode }"
+                :aria-pressed="interactiveMode"
                 title="Runs inline scripts inside an opaque null-origin sandbox (no cookies, no parent DOM, no network)."
+                @click="interactiveMode = !interactiveMode"
               >
-                <input v-model="interactiveMode" type="checkbox" />
-                <span>Interactive</span>
-              </label>
+                <span class="interactive-dot" aria-hidden="true" />
+                Interactive
+              </button>
 
               <button
                 v-if="viewMode === 'preview' && activeBoardMeta && !isMobile"
@@ -245,8 +270,37 @@
                 {{ fullscreen ? 'Close ✕' : 'Expand ⤢' }}
               </button>
 
+              <button
+                type="button"
+                class="pill pin-pill"
+                :class="{ pinned: !!detail.pinned }"
+                :aria-pressed="!!detail.pinned"
+                :aria-label="detail.pinned ? 'Unpin artifact' : 'Pin artifact to top'"
+                :title="detail.pinned ? 'Unpin artifact' : 'Pin artifact to top'"
+                @click="togglePin(detail.slug)"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <polygon
+                    points="12 2.5 15.09 8.76 22 9.77 17 14.64 18.18 21.52 12 18.27 5.82 21.52 7 14.64 2 9.77 8.91 8.76 12 2.5"
+                    :fill="detail.pinned ? 'currentColor' : 'none'"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+
               <a
-                class="pill open-raw-link"
+                class="pill"
+                :href="rawDownloadUrl"
+                :download="downloadFilename"
+                :title="`Download ${downloadFilename}`"
+              >
+                Download ↓
+              </a>
+
+              <a
+                class="pill"
                 :href="rawOpenUrl"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -381,6 +435,7 @@ import ArtifactCanvas from '@/components/ArtifactCanvas.vue'
 import { renderMemoryMarkdown } from '@/composables/useMarkdown'
 import { useLiveRefresh } from '@/composables/useSSE'
 import { usePersistedBool, usePersistedNumber } from '@/composables/usePersistedRef'
+import { buildArtifactDownloadFilename } from '@/utils/artifactDownload'
 import { parseDesignCanvas, type DesignCanvas, type DesignCanvasBoard } from '@/utils/designCanvas'
 
 interface ArtifactSummary {
@@ -396,6 +451,8 @@ interface ArtifactSummary {
   issue_refs: string[]
   metadata: Record<string, unknown>
   available_files: string[]
+  pinned?: boolean
+  pinned_at?: string | null
   preview_url: string
   raw_url: string
   created_at: string
@@ -425,7 +482,7 @@ const router = useRouter()
 const sourceOptions = [
   { value: '', label: 'All' },
   { value: 'claude-code', label: 'Claude' },
-  { value: 'agy', label: 'agy' },
+  { value: 'agy', label: 'AGY' },
   { value: 'codex', label: 'Codex' },
   { value: 'manual', label: 'Manual' },
 ]
@@ -615,21 +672,29 @@ const iframeSandbox = computed(() =>
   interactiveMode.value && isActiveHtml.value ? 'allow-scripts' : ''
 )
 
-function buildRawUrl(includeInteractive: boolean): string {
+function buildRawUrl(includeInteractive: boolean, asDownload = false): string {
   if (!detail.value) return 'about:blank'
   const params = new URLSearchParams()
   if (selectedVersion.value != null) params.set('version', String(selectedVersion.value))
   if (selectedFile.value) params.set('file', selectedFile.value)
-  if (includeInteractive && interactiveMode.value && isActiveHtml.value) {
+  if (!asDownload && includeInteractive && interactiveMode.value && isActiveHtml.value) {
     params.set('interactive', '1')
+  }
+  if (asDownload) {
+    params.set('download', '1')
   }
   const qs = params.toString()
   return `/api/artifacts/${encodeURIComponent(detail.value.slug)}/raw${qs ? '?' + qs : ''}`
 }
 
 const rawPreviewUrl = computed(() => buildRawUrl(true))
-// New-tab open link is always static-only (server also enforces Sec-Fetch-Dest == iframe).
+// New-tab open and download links are always static-only (server also enforces Sec-Fetch-Dest == iframe).
 const rawOpenUrl = computed(() => buildRawUrl(false))
+const rawDownloadUrl = computed(() => buildRawUrl(false, true))
+const downloadFilename = computed(() => {
+  if (!detail.value) return 'artifact.txt'
+  return buildArtifactDownloadFilename(detail.value.slug, detail.value.content_type, selectedFile.value)
+})
 
 const iframeKey = computed(() => `${rawPreviewUrl.value}|${iframeSandbox.value}`)
 
@@ -914,13 +979,62 @@ async function switchViewMode(mode: 'canvas' | 'preview' | 'source') {
   }
 }
 
+function sortArtifactsByPin(list: ArtifactSummary[]): ArtifactSummary[] {
+  return [...list].sort((a, b) => {
+    const ap = a.pinned ? 1 : 0
+    const bp = b.pinned ? 1 : 0
+    if (ap !== bp) return bp - ap
+    if (ap && bp) {
+      const aPin = a.pinned_at ?? ''
+      const bPin = b.pinned_at ?? ''
+      if (aPin !== bPin) return bPin.localeCompare(aPin)
+    }
+    return (b.updated_at ?? '').localeCompare(a.updated_at ?? '')
+  })
+}
+
+async function togglePin(slug: string) {
+  const existing = artifacts.value.find((a) => a.slug === slug)
+  const currentPinned =
+    existing?.pinned ?? (detail.value?.slug === slug ? !!detail.value.pinned : false)
+  const nextPinned = !currentPinned
+  const prevPinnedAt = existing?.pinned_at ?? (detail.value?.slug === slug ? detail.value.pinned_at ?? null : null)
+  const optimisticPinnedAt = nextPinned ? new Date().toISOString() : null
+
+  const applyPinState = (pinned: boolean, pinnedAt: string | null) => {
+    artifacts.value = sortArtifactsByPin(
+      artifacts.value.map((a) =>
+        a.slug === slug ? { ...a, pinned, pinned_at: pinnedAt } : a
+      )
+    )
+    if (detail.value && detail.value.slug === slug) {
+      detail.value = { ...detail.value, pinned, pinned_at: pinnedAt }
+    }
+  }
+
+  applyPinState(nextPinned, optimisticPinnedAt)
+  try {
+    const { data } = await api.patch<ArtifactSummary>(
+      `/api/artifacts/${encodeURIComponent(slug)}/pin`,
+      { pinned: nextPinned }
+    )
+    applyPinState(!!data.pinned, data.pinned_at ?? null)
+  } catch {
+    applyPinState(currentPinned, prevPinnedAt)
+  }
+}
+
 useLiveRefresh(
-  ['artifact_stored'],
+  ['artifact_stored', 'artifact_pinned'],
   async (evt) => {
     const prevLatest = latestVersion.value
     await loadList(true)
     const slug = typeof evt.slug === 'string' ? evt.slug : null
     if (!slug || slug !== selectedSlug.value) return
+    if (typeof evt.pinned === 'boolean' && detail.value?.slug === slug) {
+      detail.value = { ...detail.value, pinned: evt.pinned }
+      return
+    }
     const wasOnLatest =
       selectedVersion.value == null || prevLatest == null || selectedVersion.value >= prevLatest
     await loadVersions(slug)
@@ -1115,8 +1229,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--cp-rule);
 }
 
-.folio-input,
-.folio-select {
+.folio-input {
   background: var(--cp-paper-raised);
   border: 1px solid var(--cp-rule);
   border-radius: var(--pp-pill, 8px);
@@ -1132,15 +1245,8 @@ onBeforeUnmount(() => {
   color: var(--cp-ink-mute);
 }
 
-.folio-input:focus,
-.folio-select:focus {
+.folio-input:focus {
   border-color: var(--cp-ink-solid);
-}
-
-.folio-select {
-  padding: 5px 10px;
-  font-size: 12px;
-  max-width: 190px;
 }
 
 .source-pills,
@@ -1148,6 +1254,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.source-pills {
+  gap: 5px;
+}
+
+.source-pills .pill {
+  padding: 4px 8px;
+  font-size: 11px;
 }
 
 .pill {
@@ -1167,6 +1282,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background var(--cp-dur-hover, 180ms) var(--cp-ease),
     border-color var(--cp-dur-hover, 180ms) var(--cp-ease),
@@ -1189,10 +1305,6 @@ onBeforeUnmount(() => {
   color: var(--cp-ink-solid);
   border-color: var(--cp-ink-faint);
   font-weight: 500;
-}
-
-.open-raw-link {
-  color: var(--cp-ink);
 }
 
 .artifact-list {
@@ -1242,9 +1354,57 @@ onBeforeUnmount(() => {
 
 .item-right {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cp-ink-mute);
+  opacity: 0.32;
+  cursor: pointer;
+  transition:
+    opacity var(--cp-dur-hover, 180ms) var(--cp-ease),
+    color var(--cp-dur-hover, 180ms) var(--cp-ease),
+    transform var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+
+.artifact-item:hover .star-btn,
+.artifact-item.active .star-btn,
+.star-btn:focus-visible {
+  opacity: 0.85;
+}
+
+.star-btn:hover {
+  opacity: 1;
+  color: var(--cp-gold);
+}
+
+.star-btn.pinned {
+  opacity: 1;
+  color: var(--cp-gold);
+}
+
+.star-btn:active {
+  transform: scale(0.9);
+}
+
+.pin-pill {
+  padding: 5px 9px;
+}
+
+.pin-pill.pinned {
+  color: var(--cp-gold);
+  border-color: var(--cp-ink-faint);
 }
 
 .item-ver {
@@ -1391,47 +1551,62 @@ onBeforeUnmount(() => {
 
 .ver-chip-wrap {
   position: relative;
-  /* nicht auf die Hoehe der Leiste strecken (Mobil: Preview/Source umbrechen) */
+  display: inline-flex;
+  align-items: center;
   align-self: center;
   flex: 0 0 auto;
+  cursor: pointer;
 }
 .ver-chip {
-  display: inline-block;
-  white-space: nowrap;
   pointer-events: none;
-  line-height: 1.3;
 }
 .ver-chip::after {
-  content: " ▾";
-  opacity: 0.6;
+  content: "▾";
+  font-size: 10px;
+  opacity: 0.65;
+  margin-left: 1px;
 }
-.folio-select.ver-chip-select {
+.ver-chip-select {
   position: absolute;
   inset: 0;
   width: 100%;
-  max-width: none;
+  height: 100%;
+  min-height: 0;
   opacity: 0;
   cursor: pointer;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+}
+.ver-chip-wrap:hover .ver-chip {
+  border-color: var(--cp-ink-faint);
+  color: var(--cp-ink-solid);
+  background: var(--cp-gold-trace);
 }
 .ver-chip-wrap:focus-within .ver-chip {
   border-color: var(--cp-ink-solid);
-}
-.ver-select-label,
-.interactive-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-family: var(--cp-font-mono);
-  color: var(--cp-ink);
-  cursor: pointer;
+  color: var(--cp-ink-solid);
 }
 
-.interactive-toggle input {
-  accent-color: var(--cp-ink-solid);
-  width: 14px;
-  height: 14px;
-  cursor: pointer;
+.interactive-pill {
+  gap: 6px;
+}
+.interactive-pill.on {
+  color: var(--cp-ink);
+  border-color: var(--cp-ink-faint);
+}
+.interactive-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  flex-shrink: 0;
+  transition: background var(--cp-dur-hover, 180ms) var(--cp-ease);
+}
+.interactive-pill.on .interactive-dot {
+  background: var(--cp-gold);
+  border-color: var(--cp-gold);
 }
 
 .board-tabs {

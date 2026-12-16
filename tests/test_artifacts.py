@@ -14,6 +14,7 @@ from nobrainr.services.artifacts import (
     MAX_CONTENT_BYTES,
     MAX_FILES,
     MAX_HTTP_BODY_BYTES,
+    build_download_filename,
     build_raw_headers,
     build_search_memory_text,
     compute_content_hash,
@@ -102,6 +103,53 @@ def test_api_accepts_codex_source_store_and_list_filter():
         resp = client.get("/api/artifacts?source=codex")
         assert resp.status_code == 200
         assert list_mock.call_args.kwargs["source"] == "codex"
+
+
+def test_api_artifact_pin_endpoint_sets_toggles_and_validates():
+    client = _make_client()
+    pinned_row = {
+        "id": "01900000-0000-7000-8000-000000000099",
+        "slug": "bimavo-architecture-map-2026-12",
+        "title": "Architekturkarte",
+        "content_type": "text/html",
+        "version": 1,
+        "content_hash": "abc",
+        "source": "codex",
+        "pinned": True,
+        "pinned_at": "2026-12-16T00:00:00+00:00",
+    }
+    with patch(
+        "nobrainr.services.artifacts.set_artifact_pinned",
+        new=AsyncMock(return_value=pinned_row),
+    ) as pin_mock:
+        r_pin = client.patch(
+            "/api/artifacts/bimavo-architecture-map-2026-12/pin",
+            json={"pinned": True},
+        )
+        assert r_pin.status_code == 200
+        assert r_pin.json()["pinned"] is True
+        assert pin_mock.call_args.args == ("bimavo-architecture-map-2026-12",)
+        assert pin_mock.call_args.kwargs == {"pinned": True}
+
+        # Empty body toggles pin state (pinned=None)
+        r_toggle = client.patch("/api/artifacts/bimavo-architecture-map-2026-12/pin")
+        assert r_toggle.status_code == 200
+        assert pin_mock.call_args.kwargs == {"pinned": None}
+
+    # Non-boolean pinned rejected with 400
+    r_bad = client.patch(
+        "/api/artifacts/bimavo-architecture-map-2026-12/pin",
+        json={"pinned": "yes"},
+    )
+    assert r_bad.status_code == 400
+
+    # Unknown slug -> 404
+    with patch(
+        "nobrainr.services.artifacts.set_artifact_pinned",
+        new=AsyncMock(return_value=None),
+    ):
+        r_404 = client.patch("/api/artifacts/missing-slug/pin", json={"pinned": True})
+        assert r_404.status_code == 404
 
 
 def test_validate_payload_enforces_utf8_byte_limits():
@@ -226,6 +274,48 @@ def test_raw_endpoint_enforces_sec_fetch_dest_and_file_content_type():
         assert r_json.status_code == 200
         assert r_json.headers["content-type"].startswith("text/plain")
         assert "script-src 'none'" in r_json.headers["content-security-policy"]
+
+        # Download mode sets Content-Disposition attachment and forces static CSP
+        r_dl = client.get(
+            "/api/artifacts/demo-canvas/raw?download=1&interactive=1",
+            headers={"Sec-Fetch-Dest": "iframe"},
+        )
+        assert r_dl.status_code == 200
+        assert r_dl.headers["content-disposition"] == 'attachment; filename="demo-canvas.html"'
+        assert "script-src 'none'" in r_dl.headers["content-security-policy"]
+
+        # Bundled file download preserves filename with slug prefix
+        r_dl_file = client.get("/api/artifacts/demo-canvas/raw?file=Main.dc.html&download=1")
+        assert r_dl_file.status_code == 200
+        assert (
+            r_dl_file.headers["content-disposition"]
+            == 'attachment; filename="demo-canvas-Main.dc.html"'
+        )
+
+
+def test_build_download_filename_maps_extensions_and_sanitizes():
+    assert build_download_filename("bimavo-architecture-map-2026-12", "text/html") == (
+        "bimavo-architecture-map-2026-12.html"
+    )
+    assert build_download_filename("viewer-note", "text/markdown") == "viewer-note.md"
+    assert build_download_filename("diagram", "image/svg+xml") == "diagram.svg"
+    assert build_download_filename("data", "application/json") == "data.json"
+    assert build_download_filename("comp", "application/vnd.ant.react") == "comp.tsx"
+    assert build_download_filename("notes", "text/plain") == "notes.txt"
+    assert build_download_filename("deck", "text/html", "01-overview.html") == (
+        "deck-01-overview.html"
+    )
+    assert build_download_filename("deck", "text/html", "deck-01.html") == "deck-01.html"
+    # Header injection characters stripped from Content-Disposition
+    _, hdrs = build_raw_headers(
+        "text/html",
+        interactive_requested=True,
+        sec_fetch_dest="iframe",
+        download_filename='bad"\r\nX-Inject: 1.html',
+    )
+    assert "\r" not in hdrs["Content-Disposition"]
+    assert "\n" not in hdrs["Content-Disposition"]
+    assert "script-src 'none'" in hdrs["Content-Security-Policy"]
 
 
 # ──────────────────────────────────────────────

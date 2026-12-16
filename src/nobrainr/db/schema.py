@@ -1108,9 +1108,14 @@ CREATE TABLE IF NOT EXISTS artifacts (
     metadata      jsonb NOT NULL DEFAULT '{{}}'::jsonb,
     memory_id     uuid REFERENCES memories(id) ON DELETE SET NULL,
     embedding     vector({settings.embedding_dimensions}),
+    pinned        boolean NOT NULL DEFAULT false,
+    pinned_at     timestamptz,
     created_at    timestamptz NOT NULL DEFAULT now(),
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false;
+ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS pinned_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS artifact_versions (
     id            uuid DEFAULT uuidv7() PRIMARY KEY,
@@ -1139,6 +1144,8 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_source
     ON artifacts (source);
 CREATE INDEX IF NOT EXISTS idx_artifacts_updated_at
     ON artifacts (updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifacts_pinned_updated
+    ON artifacts (pinned DESC, pinned_at DESC NULLS LAST, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_artifacts_embedding_halfvec_hnsw
     ON artifacts USING hnsw ((embedding::halfvec({settings.embedding_dimensions})) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 100)
