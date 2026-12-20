@@ -1051,7 +1051,7 @@ async def api_brief(request: Request) -> JSONResponse:
     default 5), trust_floor (default 0.6), min_accuracy (default 0.5 —
     cards below it are excluded; unchecked cards pass with accuracy null),
     project (optional hint such as "bimavo" or "bimavo-cto": only memories of
-    that project and its predecessors; unassigned rows are dropped too, they
+    that project and its predecessors, and cards built at least half from them; unassigned rows are dropped too, they
     are where cross-project noise comes from. Unknown hint = no filter).
     """
     q = request.query_params.get("q", "").strip()
@@ -1061,6 +1061,10 @@ async def api_brief(request: Request) -> JSONResponse:
     n_mem = _int_param(request, "memories", 5, hi=12)
     trust_floor = _float_param(request, "trust_floor", 0.6)
     min_accuracy = _float_param(request, "min_accuracy", 0.5)
+
+    from nobrainr.services.projects import filter_ids
+
+    project_ids = await filter_ids(request.query_params.get("project"))
 
     from nobrainr.db.pool import get_pool
     pool = await get_pool()
@@ -1076,11 +1080,16 @@ async def api_brief(request: Request) -> JSONResponse:
                                  plainto_tsquery('simple', $1)) * 4
                        ) AS score
                 FROM context_cards
-                WHERE published_accuracy IS NULL OR published_accuracy >= $3
+                WHERE (published_accuracy IS NULL OR published_accuracy >= $3)
+                  -- cards carry no project: at least half of the source memories must be the project's
+                  AND ($4::uuid[] IS NULL OR (
+                        SELECT count(*) > 0
+                               AND count(*) FILTER (WHERE m.project_id = ANY($4::uuid[])) * 2 >= count(*)
+                        FROM memories m WHERE m.id = ANY(context_cards.source_ids)))
                 ORDER BY score DESC
                 LIMIT $2
                 """,
-                q, n_cards, min_accuracy,
+                q, n_cards, min_accuracy, project_ids,
             )
     except Exception:
         card_rows = []
@@ -1089,10 +1098,6 @@ async def api_brief(request: Request) -> JSONResponse:
          "accuracy": r["published_accuracy"]}
         for r in card_rows if (r["score"] or 0) > 0.05
     ]
-
-    from nobrainr.services.projects import filter_ids
-
-    project_ids = await filter_ids(request.query_params.get("project"))
 
     memories: list = []
     embedding: list[float] | None = None

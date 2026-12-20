@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from starlette.requests import Request
 
 from nobrainr.dashboard import api
@@ -12,10 +13,12 @@ _TREFFER = [
 ]
 
 
-async def _brief(query: bytes, ids, monkeypatch):
-    conn = AsyncMock()
-    # only "eigen" is filed under the project; cards/other queries see the same stub
-    conn.fetch = AsyncMock(side_effect=lambda sql, *a: [{"id": "eigen"}] if "project_id = ANY" in sql else [])
+async def _brief(query: bytes, ids, monkeypatch, conn=None):
+    if conn is None:
+        conn = AsyncMock()
+        # only "eigen" is filed under the project; the other queries return nothing
+        conn.fetch = AsyncMock(
+            side_effect=lambda sql, *a: [{"id": "eigen"}] if "SELECT id FROM memories" in sql else [])
     pool = MagicMock()
     pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
     pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -45,3 +48,13 @@ async def test_without_project_nothing_is_filtered(monkeypatch):
     body, kwargs = await _brief(b"q=deploy", None, monkeypatch)
     assert kwargs["project_ids"] is None
     assert b"ohne-projekt" in body
+
+
+@pytest.mark.parametrize("query, ids", [(b"q=deploy&project=bimavo", ["p1"]), (b"q=deploy", None)])
+async def test_cards_query_gets_project_ids(query, ids, monkeypatch):
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[])
+    await _brief(query, ids, monkeypatch, conn)
+    sql, *args = conn.fetch.await_args_list[0].args
+    assert "FROM context_cards" in sql and "context_cards.source_ids" in sql
+    assert args[-1] == ids
