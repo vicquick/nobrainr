@@ -1049,7 +1049,10 @@ async def api_brief(request: Request) -> JSONResponse:
 
     Params: q (task/prompt text), cards (max, default 2), memories (max,
     default 5), trust_floor (default 0.6), min_accuracy (default 0.5 —
-    cards below it are excluded; unchecked cards pass with accuracy null).
+    cards below it are excluded; unchecked cards pass with accuracy null),
+    project (optional hint such as "bimavo" or "bimavo-cto": only memories of
+    that project and its predecessors; unassigned rows are dropped too, they
+    are where cross-project noise comes from. Unknown hint = no filter).
     """
     q = request.query_params.get("q", "").strip()
     if not q:
@@ -1087,12 +1090,17 @@ async def api_brief(request: Request) -> JSONResponse:
         for r in card_rows if (r["score"] or 0) > 0.05
     ]
 
+    from nobrainr.services.projects import filter_ids
+
+    project_ids = await filter_ids(request.query_params.get("project"))
+
     memories: list = []
     embedding: list[float] | None = None
     try:
         embedding = await embed_text(q)
         hits = await queries.search_memories(
-            embedding=embedding, limit=n_mem * 3, threshold=0.25, text_query=q,
+            embedding=embedding, limit=n_mem * (6 if project_ids else 3),
+            threshold=0.25, text_query=q, project_ids=project_ids,
             # Injected into every prompt: knowledge only, no agent messages.
             exclude_categories=queries.default_exclude_categories(None, None),
         )
@@ -1100,6 +1108,15 @@ async def api_brief(request: Request) -> JSONResponse:
             h for h in hits
             if (h.get("trust_score") is None or h["trust_score"] >= trust_floor)
         ]
+        if project_ids and hit_pool:
+            async with pool.acquire() as conn:
+                own = await conn.fetch(
+                    "SELECT id FROM memories WHERE id = ANY($1::uuid[]) "
+                    "AND project_id = ANY($2::uuid[])",
+                    [h["id"] for h in hit_pool], project_ids,
+                )
+            keep = {str(r["id"]) for r in own}
+            hit_pool = [h for h in hit_pool if h["id"] in keep]
         # M2 fix (2026-08-11): this path served RAW hybrid rank — injection
         # precision measured 0.20 (v2 era) and 0.225 (v3, trust floor alone:
         # trust ≠ relevance). The cross-encoder is what makes top-K precise;
