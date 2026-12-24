@@ -1,6 +1,17 @@
 """Database schema initialization and migrations."""
 
+import asyncio
+import hashlib
+import logging
+
+import asyncpg
+
 from nobrainr.config import settings
+
+logger = logging.getLogger("nobrainr")
+
+SCHEMA_LOCK_ATTEMPTS = 20
+SCHEMA_LOCK_PAUSE_S = 10
 
 SCHEMA_SQL = f"""
 -- Extensions
@@ -56,7 +67,6 @@ ALTER TABLE memories ADD COLUMN IF NOT EXISTS quality_self_containment smallint;
 
 -- v4: Embedding versioning — track which model generated each embedding
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
-ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
 
 -- v5: Memory tiering (0=pinned, 1=hot, 2=standard, 3=cold)
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS tier smallint DEFAULT 2;
@@ -125,9 +135,20 @@ CREATE OR REPLACE FUNCTION nb_unaccent(text) RETURNS text
     AS $$ SELECT public.unaccent($1) $$;
 -- Contextual BM25: the FTS index now includes fts_context (situational
 -- prefix) alongside content + search_keys (fact-augmented key expansion).
--- Dropping and recreating the old index is safe — any query that reads the
--- index will fall through to a seq scan for the few seconds of the rebuild.
-DROP INDEX IF EXISTS idx_memories_content_fts;
+-- Only an index without fts_context is dropped. An unconditional DROP here
+-- rebuilt the index on every start and held memories exclusively locked for
+-- the whole build: minutes without any memory or message (2026-12-24).
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = current_schema()
+          AND indexname = 'idx_memories_content_fts'
+          AND position('fts_context' IN indexdef) = 0
+    ) THEN
+        DROP INDEX idx_memories_content_fts;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_memories_content_fts
     ON memories USING gin (
         to_tsvector(
@@ -227,6 +248,7 @@ CREATE TABLE IF NOT EXISTS entities (
     created_at      timestamptz DEFAULT now(),
     updated_at      timestamptz DEFAULT now()
 );
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
 
 -- Columns written by the graph jobs (recompute_specificity, communities). Added here, once
 -- at start, never by the jobs: ADD COLUMN IF NOT EXISTS locks the whole table even when
@@ -1200,9 +1222,44 @@ CREATE TABLE IF NOT EXISTS community_summaries (
 """
 
 
-async def init_schema(pool) -> None:
+SCHEMA_DIGEST = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
+
+
+async def init_schema(pool) -> bool:
+    """Apply SCHEMA_SQL if it differs from what this database last got; True if applied.
+
+    Replaying it on every start takes exclusive locks on the busiest tables even
+    when nothing changed, so each deploy could stall all readers behind it. An
+    unchanged schema is now one SELECT. A changed one waits at most 15 s per lock
+    and rolls back as a whole, so readers never queue behind a waiting start.
+    """
     from nobrainr.services.projects import ensure_seed
 
     async with pool.acquire() as conn:
-        await conn.execute(SCHEMA_SQL)
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_state ("
+            " id boolean PRIMARY KEY DEFAULT true CHECK (id),"
+            " digest text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
+        )
+        applied = False
+        for attempt in range(1, SCHEMA_LOCK_ATTEMPTS + 1):
+            if await conn.fetchval("SELECT digest FROM schema_state") == SCHEMA_DIGEST:
+                break
+            try:
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL lock_timeout = '15s'")
+                    await conn.execute(SCHEMA_SQL)
+                    await conn.execute(
+                        "INSERT INTO schema_state (digest) VALUES ($1)"
+                        " ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, applied_at = now()",
+                        SCHEMA_DIGEST,
+                    )
+                applied = True
+                break
+            except asyncpg.LockNotAvailableError:
+                if attempt == SCHEMA_LOCK_ATTEMPTS:
+                    raise
+                logger.warning("schema: lock not free, attempt %d/%d", attempt, SCHEMA_LOCK_ATTEMPTS)
+                await asyncio.sleep(SCHEMA_LOCK_PAUSE_S)
         await ensure_seed(conn)
+    return applied

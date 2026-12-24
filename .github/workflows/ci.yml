@@ -98,6 +98,7 @@ jobs:
           --health-retries 10
     env:
       NOBRAINR_DATABASE_URL: postgresql://ci:ci@localhost:5432/nobrainr_test
+      NOBRAINR_TEST_PG: postgresql://ci:ci@localhost:5432/nobrainr_test
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
