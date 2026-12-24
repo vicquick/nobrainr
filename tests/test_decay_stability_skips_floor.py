@@ -84,6 +84,8 @@ async def test_no_candidates_means_no_update():
 
 @pytest.mark.asyncio
 async def test_batches_and_count():
-    ids = [f"id-{i}" for i in range(4500)]
+    size = db_queries._MAINTENANCE_BATCH_SIZE
+    assert size <= 500, "large batches hold row locks long enough to queue other writers"
+    ids = [f"id-{i}" for i in range(2 * size + 1)]
     _, updates, n = await _run(ids)
-    assert n == 4500 and [len(u[1][0]) for u in updates] == [2000, 2000, 500]
+    assert n == len(ids) and [len(u[1][0]) for u in updates] == [size, size, 1]

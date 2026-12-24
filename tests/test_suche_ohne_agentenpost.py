@@ -255,6 +255,11 @@ async def test_memories_list_excludes_only_on_request(monkeypatch):
 def _tier_pool():
     conn = AsyncMock()
     conn.execute = AsyncMock(return_value="UPDATE 0")
+    conn.fetch = AsyncMock(return_value=[{"id": "x"}])
+    tx = MagicMock()
+    tx.__aenter__ = AsyncMock(return_value=None)
+    tx.__aexit__ = AsyncMock(return_value=False)
+    conn.transaction = MagicMock(return_value=tx)
     pool = MagicMock()
     cm = MagicMock()
     cm.__aenter__ = AsyncMock(return_value=conn)
@@ -270,7 +275,7 @@ async def test_old_messages_go_cold_last_and_pins_stay(monkeypatch):
         counts = await queries.auto_tier_memories()
 
     aufrufe = conn.execute.call_args_list
-    sql, tage = aufrufe[-1].args
+    sql, tage, _ids = aufrufe[-1].args
     assert "category = 'agent-comm'" in sql and "SET tier = 3" in sql
     assert "tier IN (1, 2)" in sql, "tier 0 (pinned) must not be demoted"
     assert "make_interval(days => $1::int)" in sql and tage == 14

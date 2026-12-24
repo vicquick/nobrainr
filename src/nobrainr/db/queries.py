@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import random
+import time
 from datetime import datetime
 from uuid import UUID
 
@@ -372,15 +373,7 @@ async def search_memories(
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
-            await conn.execute(
-                """
-                UPDATE memories
-                SET last_accessed_at = now(),
-                    access_count = access_count + 1
-                WHERE id = ANY($1)
-                """,
-                result_ids,
-            )
+            await touch_memories(conn, result_ids)
 
         return results
 
@@ -963,15 +956,7 @@ async def _hybrid_search_rrf(
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
-            await conn.execute(
-                """
-                UPDATE memories
-                SET last_accessed_at = now(),
-                    access_count = access_count + 1
-                WHERE id = ANY($1)
-                """,
-                result_ids,
-            )
+            await touch_memories(conn, result_ids)
 
         return results
 
@@ -1254,10 +1239,7 @@ async def get_memory(memory_id: str) -> dict | None:
         )
         if row:
             # Track access
-            await conn.execute(
-                "UPDATE memories SET last_accessed_at = now(), access_count = access_count + 1 WHERE id = $1",
-                UUID(memory_id),
-            )
+            await touch_memories(conn, [UUID(memory_id)])
             return _row_to_dict(row)
         return None
 
@@ -1751,7 +1733,34 @@ async def query_memories(
 # transaction holds row locks for tens of milliseconds rather than tens of
 # seconds, so concurrent access_count bumps from memory_get almost never
 # deadlock with us. See recompute_importance() / decay_stability() below.
-_MAINTENANCE_BATCH_SIZE = 2000
+_MAINTENANCE_BATCH_SIZE = 200
+
+
+async def touch_memories(conn, ids: list[UUID]) -> None:
+    """Record a read: at most once per hour and row, and never wait for a lock.
+
+    Every search used to rewrite all its result rows. On 2026-12-24 one long
+    maintenance UPDATE held row locks for 75 minutes and every read of those
+    rows queued behind it. A row that is locked right now is simply not
+    counted. access_count therefore means "hours with at least one read".
+    """
+    await conn.execute(
+        """
+        WITH due AS (
+            SELECT id FROM memories
+            WHERE id = ANY($1::uuid[])
+              AND (last_accessed_at IS NULL OR last_accessed_at < now() - interval '1 hour')
+            ORDER BY id
+            FOR NO KEY UPDATE SKIP LOCKED
+        )
+        UPDATE memories m
+        SET last_accessed_at = now(),
+            access_count = access_count + 1
+        FROM due
+        WHERE m.id = due.id
+        """,
+        ids,
+    )
 
 
 async def _run_with_deadlock_retry(coro_factory, *, retries: int = 4, label: str = "update"):
@@ -5142,6 +5151,56 @@ async def set_memory_tier(memory_id: str, tier: int) -> dict | None:
         return None
 
 
+# One row costs about 6 s on the live database (2026-12-24): ~5000 block reads for two HNSW inserts.
+TIER_BATCH = 5
+TIER_RUN_SECONDS = 1800  # per run, over all rules; the next run finds the rest
+
+# recompute_memory_tiers() demotes these rows, so promoting them only burns writes.
+_TIER_PROMOTABLE = """
+              AND category IS DISTINCT FROM '_archived'
+              AND superseded_by IS NULL
+              AND (valid_to IS NULL OR valid_to >= now())
+              AND (trust_score IS NULL OR trust_score >= 0.30)
+"""
+
+
+async def _set_tier(pool, tier: int, where: str, *args, deadline: float) -> tuple[int, int]:
+    """Set ``tier`` on all rows matching ``where``; returns (written, left over).
+
+    The ids come from a SELECT without row locks. Each batch commits on its own,
+    checks ``where`` again and skips rows that are locked right now, so no other
+    writer waits longer than one batch.
+    """
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(f"SELECT id FROM memories WHERE {where} ORDER BY id", *args)
+    ids = [r["id"] for r in rows]
+    written = 0
+    for start in range(0, len(ids), TIER_BATCH):
+        if time.monotonic() > deadline:
+            break
+        try:
+            async with pool.acquire() as conn, conn.transaction():
+                await conn.execute("SET LOCAL lock_timeout = '2s'")
+                await conn.execute("SET LOCAL statement_timeout = '90s'")
+                result = await conn.execute(
+                    f"""
+                    WITH due AS (
+                        SELECT id FROM memories
+                        WHERE id = ANY(${len(args) + 1}::uuid[]) AND ({where})
+                        ORDER BY id
+                        FOR NO KEY UPDATE SKIP LOCKED
+                    )
+                    UPDATE memories m SET tier = {int(tier)} FROM due WHERE m.id = due.id
+                    """,
+                    *args,
+                    ids[start : start + TIER_BATCH],
+                )
+            written += _affected(result)
+        except (asyncpg.LockNotAvailableError, asyncpg.QueryCanceledError, asyncpg.DeadlockDetectedError):
+            logger.warning("auto_tier: batch for tier %d hit a limit, next run retries", tier)
+    return written, len(ids) - written
+
+
 async def auto_tier_memories() -> dict:
     """Auto-assign tiers based on importance, access patterns, and quality.
 
@@ -5160,38 +5219,41 @@ async def auto_tier_memories() -> dict:
     re-accrued access_count from result inclusion, and the promotion became
     self-reinforcing (6.5K rows drifted this way by 2026-08-11). Un-archiving
     is a deliberate act (restore a real category), never an access side effect.
+
+    Promotions also skip whatever recompute_memory_tiers() (superseded, expired
+    or trust_score < 0.30) and the agent-comm rule below would demote again:
+    about 3000 rows went up and down every 6 hours that way.
+
+    tier is part of a partial HNSW index, so each changed row is a new entry in
+    every index of the table. Rows are therefore written in small transactions
+    with time limits (see _set_tier).
     """
     pool = await get_pool()
-    async with pool.acquire() as conn:
-        # Promote to tier 0: high importance + high access (but don't demote manual pins)
-        r0 = await conn.execute(
-            """
-            UPDATE memories SET tier = 0
-            WHERE tier > 0
-              AND importance >= 0.9
-              AND access_count >= 10
-              AND category IS DISTINCT FROM '_archived'
-            """,
-        )
+    deadline = time.monotonic() + TIER_RUN_SECONDS
+    post_days = int(getattr(_cfg, "agent_comm_cold_days", 0) or 0)
 
-        # Promote to tier 1: recently accessed or high quality
-        r1 = await conn.execute(
-            """
-            UPDATE memories SET tier = 1
-            WHERE tier > 1
-              AND (
-                  last_accessed_at > now() - interval '7 days'
-                  OR quality_score >= 0.8
-              )
-              AND category IS DISTINCT FROM '_archived'
-            """,
-        )
-
-        # Demote to tier 3: cold memories — low engagement OR low quality
-        r3 = await conn.execute(
-            """
-            UPDATE memories SET tier = 3
-            WHERE tier = 2
+    # Rules in order. The agent-comm rule runs last. Tier 0 is left alone there: a pinned
+    # message was pinned on purpose. Cold messages stay in msg_inbox, by id and in any
+    # search with include_cold; only default recall drops them.
+    keep_message_cold = (
+        f"AND NOT (category IS NOT DISTINCT FROM 'agent-comm' AND created_at < now() - make_interval(days => {post_days}))"
+        if post_days > 0
+        else ""
+    )
+    rules: list[tuple[str, int, str, tuple]] = [
+        ("promoted_to_0", 0, f"tier > 0 AND importance >= 0.9 AND access_count >= 10 {_TIER_PROMOTABLE}", ()),
+        (
+            "promoted_to_1",
+            1,
+            f"""tier > 1
+              AND (last_accessed_at > now() - interval '7 days' OR quality_score >= 0.8)
+              {_TIER_PROMOTABLE} {keep_message_cold}""",
+            (),
+        ),
+        (
+            "demoted_to_3",
+            3,
+            """tier = 2
               AND created_at < now() - interval '7 days'
               AND (
                   -- Low engagement: barely accessed, low importance, not recent
@@ -5201,63 +5263,37 @@ async def auto_tier_memories() -> dict:
                       AND (last_accessed_at IS NULL OR last_accessed_at < now() - interval '30 days')
                       AND created_at < now() - interval '30 days'
                   )
-                  OR
                   -- Low quality score (LLM-assessed): regardless of access pattern
-                  (
-                      quality_score IS NOT NULL
-                      AND quality_score < 0.35
-                  )
-              )
-            """,
-        )
-
-        # Recover from cold: if a cold memory gets accessed, bump back to 2
-        r_recover = await conn.execute(
-            """
-            UPDATE memories SET tier = 2
-            WHERE tier = 3
-              AND last_accessed_at > now() - interval '7 days'
-              AND category IS DISTINCT FROM '_archived'
-            """,
-        )
-
+                  OR (quality_score IS NOT NULL AND quality_score < 0.35)
+              )""",
+            (),
+        ),
+        (
+            "recovered_from_cold",
+            2,
+            f"tier = 3 AND last_accessed_at > now() - interval '7 days' {_TIER_PROMOTABLE} {keep_message_cold}",
+            (),
+        ),
         # Alignment sweep: archived label always implies cold tier
-        r_align = await conn.execute(
-            """
-            UPDATE memories SET tier = 3
-            WHERE category = '_archived'
-              AND tier < 3
-            """,
+        ("archived_aligned", 3, "category = '_archived' AND tier < 3", ()),
+    ]
+    if post_days > 0:
+        rules.append(
+            (
+                "agent_comm_cold",
+                3,
+                "category = 'agent-comm' AND tier IN (1, 2) AND created_at < now() - make_interval(days => $1::int)",
+                (post_days,),
+            )
         )
 
-        # Agent messages age out of the hot set. Runs last so the promotion
-        # rules above (quality >= 0.8, recent access) cannot leave an old
-        # message hot at the end of a run. Tier 0 is left alone: a pinned
-        # message was pinned on purpose. Cold rows stay in msg_inbox, by id
-        # and in any search with include_cold — only default recall drops
-        # them.
-        r_post = "UPDATE 0"
-        post_days = int(getattr(_cfg, "agent_comm_cold_days", 0) or 0)
-        if post_days > 0:
-            r_post = await conn.execute(
-                """
-                UPDATE memories SET tier = 3
-                WHERE category = 'agent-comm'
-                  AND tier IN (1, 2)
-                  AND created_at < now() - make_interval(days => $1::int)
-                """,
-                post_days,
-            )
-
-        counts = {
-            "promoted_to_0": _affected(r0),
-            "promoted_to_1": _affected(r1),
-            "demoted_to_3": _affected(r3),
-            "recovered_from_cold": _affected(r_recover),
-            "archived_aligned": _affected(r_align),
-            "agent_comm_cold": _affected(r_post),
-        }
-        return counts
+    counts = {"agent_comm_cold": 0}
+    left_over = 0
+    for name, tier, where, args in rules:
+        counts[name], rest = await _set_tier(pool, tier, where, *args, deadline=deadline)
+        left_over += rest
+    counts["left_over"] = left_over
+    return counts
 
 
 async def get_unlinked_cooccurrences(
