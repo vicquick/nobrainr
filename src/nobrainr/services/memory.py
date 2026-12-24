@@ -225,6 +225,7 @@ async def store_memory_with_extraction(
     event_ts: "datetime | None" = None,
     defer_extraction: bool = False,
     embed_budget_s: float | None = None,
+    record_only: bool = False,
 ) -> dict:
     """Store a memory with embedding, write-path decision, and async entity extraction.
 
@@ -247,6 +248,24 @@ async def store_memory_with_extraction(
         {"status": "stored"|"updated"|"superseded"|"skipped", ...}
     """
     confidence = max(0.0, min(confidence, 1.0))
+
+    # Kept, not learned from: straight into the table (see queries.RECORD_ONLY).
+    if record_only:
+        result = await queries.store_memory(
+            content=content,
+            embedding=None,
+            summary=summary,
+            source_type=source_type,
+            source_machine=source_machine,
+            source_ref=source_ref,
+            tags=tags,
+            category=category,
+            confidence=confidence,
+            metadata=metadata,
+            event_ts=event_ts,
+            record_only=True,
+        )
+        return {"status": "stored", **result}
 
     # Auto-tag 'lesson' when the memory documents a mistake-surfaced /
     # fix-applied narrative. See `_augment_tags_with_lesson` comment

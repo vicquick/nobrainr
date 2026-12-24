@@ -1,9 +1,9 @@
 """msg_send never waits on a starved embedder (12.12.2026).
 
 The CPU embedder starved under CI load and every agent message hung 60-400 s,
-because the write path awaited embed_text() without limit. Now an agent
-message waits at most settings.msg_embed_budget_s; past it the row is stored
-with embedding NULL and memory_embedding_backfill embeds it later.
+because the write path awaited embed_text() without limit. Since 24.12.2026
+messages are RECORD_ONLY: stored without a vector, at once. embed_budget_s
+stays for callers that want a vector but must not wait for it.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -78,7 +78,7 @@ async def test_without_budget_errors_still_raise():
 
 
 @pytest.mark.asyncio
-async def test_send_message_passes_budget_and_keeps_dedup_off():
+async def test_send_message_stores_record_only():
     from nobrainr.services import comms
 
     captured = {}
@@ -103,13 +103,31 @@ async def test_send_message_passes_budget_and_keeps_dedup_off():
             return _Acq()
 
     with patch("nobrainr.services.memory.store_memory_with_extraction", fake_store), \
-            patch.object(comms.db_pool, "get_pool", AsyncMock(return_value=_Pool())), \
-            patch.object(comms.settings, "msg_embed_budget_s", 3.0):
+            patch.object(comms.db_pool, "get_pool", AsyncMock(return_value=_Pool())):
         out = await comms.send_message(from_agent="bimavo-vpsfixer", to=["bimavo-cto"], subject="Probe", body="Probe-Nachricht")
     assert "error" not in out, out
-    assert captured["embed_budget_s"] == 3.0
-    assert captured["skip_dedup"] is True
-    assert captured["defer_extraction"] is True
+    assert captured["record_only"] is True
+
+
+async def test_record_only_touches_no_model_and_starts_cold():
+    from nobrainr.services import memory
+
+    embed = AsyncMock(side_effect=AssertionError("no embedding for messages"))
+    extract = MagicMock(side_effect=AssertionError("no extraction for messages"))
+    store = AsyncMock(return_value={"id": "m4", "created_at": "x"})
+    with patch.object(memory, "embed_text", embed), patch.object(memory, "_schedule_extraction", extract), \
+            patch.object(memory.queries, "store_memory", store):
+        out = await memory.store_memory_with_extraction(content="hallo", category="agent-comm", record_only=True)
+    assert out == {"status": "stored", "id": "m4", "created_at": "x"}
+    assert store.await_args.kwargs["embedding"] is None and store.await_args.kwargs["record_only"] is True
+
+
+def test_hits_without_a_vector_survive_the_similarity_floor():
+    from nobrainr.db.queries import _drop_weak
+
+    rows = [{"id": 1, "similarity": 0.8}, {"id": 2, "similarity": 0.3}, {"id": 3, "similarity": None}]
+    assert [(r["id"], r["similarity"]) for r in _drop_weak(rows)] == [(1, 0.8), (3, 0.0)]
+    assert _drop_weak([]) == []
 
 
 def test_inbox_and_get_do_not_need_a_vector():

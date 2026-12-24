@@ -1327,6 +1327,7 @@ async def memory_embedding_backfill() -> dict:
             SELECT id, content, fts_context, category, tags
             FROM memories
             WHERE embedding IS NULL
+              AND extraction_status IS DISTINCT FROM 'record-only'
             -- rows that keep failing go last, so they never starve fresh messages
             ORDER BY COALESCE((metadata->>'embed_attempts')::int, 0) >= 5, created_at
             LIMIT $1
@@ -1365,7 +1366,8 @@ async def memory_embedding_backfill() -> dict:
         embedded += 1
 
     async with pool.acquire() as conn:
-        pending = await conn.fetchval("SELECT count(*) FROM memories WHERE embedding IS NULL")
+        pending = await conn.fetchval("SELECT count(*) FROM memories WHERE embedding IS NULL"
+            " AND extraction_status IS DISTINCT FROM 'record-only'")
     if pending:
         logger.info("memory_embedding_backfill: embedded=%d failed=%d pending=%d", embedded, failed, pending)
     return {

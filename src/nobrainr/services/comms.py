@@ -331,9 +331,7 @@ async def send_message(
         source_type="agent",
         source_machine=machine or from_agent,
         confidence=1.0,
-        skip_dedup=True,
-        defer_extraction=True,
-        embed_budget_s=settings.msg_embed_budget_s or None,
+        record_only=True,
     )
     memory_id = result.get("memory_id") or result.get("id")
     payload = json.dumps({

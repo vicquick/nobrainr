@@ -197,11 +197,6 @@ class Settings(BaseSettings):
     # by group/others — anything else is "no pause" plus a warning.
     llm_pause_path: str = "/gpu-steuer/nobrainr-llm-pause.until"
     llm_pause_max_h: float = 12.0
-    # Agent messages (msg_send) wait at most this long for their embedding; past
-    # it the row is stored without a vector and memory_embedding_backfill embeds
-    # it later. 12.12.2026: CPU embedder starved under CI load, every send hung
-    # 60-400 s. 0 disables the budget (old behaviour: wait however long).
-    msg_embed_budget_s: float = 3.0
     memory_embedding_backfill_batch: int = 50
     # Spread the parked backlog after the pause instead of releasing every
     # call in the same second.

@@ -28,6 +28,12 @@ _VEC = f"vector({_cfg.embedding_dimensions})"
 # Memory CRUD
 # ──────────────────────────────────────────────
 
+# extraction_status of rows that are kept and found by tag, id and words, but are
+# not knowledge: no vector, no facts, no entities, no scoring. Agent messages were
+# 30 % of memories and 40 % of memory_facts before this existed (2026-12-24).
+RECORD_ONLY = "record-only"
+
+
 async def store_memory(
     content: str,
     embedding: list[float] | None,
@@ -44,6 +50,7 @@ async def store_memory(
     event_ts: "datetime | None" = None,
     skip_if_duplicate: bool = False,
     project_id: str | None = None,
+    record_only: bool = False,
 ) -> dict:
     """Insert a new memory row.
 
@@ -105,9 +112,10 @@ async def store_memory(
             """
             INSERT INTO memories (content, summary, embedding, source_type, source_machine,
                                   source_ref, tags, category, confidence, metadata,
-                                  embedding_model, fts_context, created_at, quality_score, project_id)
+                                  embedding_model, fts_context, created_at, quality_score, project_id,
+                                  tier, extraction_status)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, COALESCE($13, now()), $14,
-                    $15::uuid)
+                    $15::uuid, $16, $17)
             RETURNING id, created_at
             """,
             content,
@@ -125,6 +133,8 @@ async def store_memory(
             event_ts,
             heuristic_score,
             project_id,
+            3 if record_only else 2,
+            RECORD_ONLY if record_only else None,
         )
         result = {"id": str(row["id"]), "created_at": row["created_at"].isoformat()}
         publish("memory_created", {"id": result["id"]})
@@ -229,6 +239,20 @@ def default_exclude_categories(
     if not excluded or category or asks_for_messages(category, tags):
         return None
     return excluded
+
+
+def _drop_weak(results: list[dict]) -> list[dict]:
+    """Drop hits below half of the best similarity. Rows without a vector
+    (RECORD_ONLY, or not embedded yet) were found by their words and stay."""
+    floor = max((float(r["similarity"]) for r in results if r.get("similarity") is not None), default=0.0) * 0.5
+    kept = []
+    for r in results:
+        if r.get("similarity") is None:
+            r["similarity"] = 0.0
+        elif float(r["similarity"]) < floor:
+            continue
+        kept.append(r)
+    return kept
 
 
 async def search_memories(
@@ -364,12 +388,7 @@ async def search_memories(
         )
         results = [_row_to_dict(row) for row in rows]
 
-        # Dynamic recall thresholding: drop results below 50% of top score
-        if results:
-            top_sim = max(float(r.get("similarity", 0)) for r in results)
-            if top_sim > 0:
-                dynamic_floor = top_sim * 0.5
-                results = [r for r in results if float(r.get("similarity", 0)) >= dynamic_floor]
+        results = _drop_weak(results)
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
@@ -947,12 +966,7 @@ async def _hybrid_search_rrf(
             d["matched_branches"] = matched_branches.get(rid, [])
             results.append(d)
 
-        # Dynamic recall thresholding: drop results below 50% of top score
-        if results:
-            top_sim = max(float(r.get("similarity", 0)) for r in results)
-            if top_sim > 0:
-                dynamic_floor = top_sim * 0.5
-                results = [r for r in results if float(r.get("similarity", 0)) >= dynamic_floor]
+        results = _drop_weak(results)
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
@@ -2628,7 +2642,7 @@ async def get_unscored_memories(limit: int = 20) -> list[dict]:
             SELECT id, content, summary, source_type, category, tags
             FROM memories
             WHERE (quality_score IS NULL OR metadata->>'quality_heuristic' = 'true')
-              AND category != '_archived'
+              AND category NOT IN ('_archived', 'agent-comm')
               AND content IS NOT NULL
               AND length(content) > 20
             -- NULL scores first (no signal at all), then heuristic-scored
@@ -5234,12 +5248,9 @@ async def auto_tier_memories() -> dict:
 
     # Rules in order. The agent-comm rule runs last. Tier 0 is left alone there: a pinned
     # message was pinned on purpose. Cold messages stay in msg_inbox, by id and in any
-    # search with include_cold; only default recall drops them.
-    keep_message_cold = (
-        f"AND NOT (category IS NOT DISTINCT FROM 'agent-comm' AND created_at < now() - make_interval(days => {post_days}))"
-        if post_days > 0
-        else ""
-    )
+    # search with include_cold. New messages are stored cold (RECORD_ONLY), and reading
+    # one never makes it hot.
+    keep_message_cold = "AND category IS DISTINCT FROM 'agent-comm'"
     rules: list[tuple[str, int, str, tuple]] = [
         ("promoted_to_0", 0, f"tier > 0 AND importance >= 0.9 AND access_count >= 10 {_TIER_PROMOTABLE}", ()),
         (

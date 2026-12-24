@@ -288,5 +288,7 @@ async def test_zero_days_switches_the_cold_rule_off(monkeypatch):
     with patch.object(queries, "get_pool", AsyncMock(return_value=pool)):
         counts = await queries.auto_tier_memories()
 
-    assert all("agent-comm" not in c.args[0] for c in conn.execute.call_args_list)
+    # Nothing is aged out; reading a message still never makes it hot.
+    writes = [c.args[0] for c in conn.execute.call_args_list if "agent-comm" in c.args[0]]
+    assert writes and all("category IS DISTINCT FROM 'agent-comm'" in w for w in writes)
     assert counts["agent_comm_cold"] == 0
