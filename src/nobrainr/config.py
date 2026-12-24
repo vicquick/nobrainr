@@ -350,6 +350,15 @@ class Settings(BaseSettings):
     # CPU work was spent anyway. On GPU 50 docs took 0.87s (2026-07-05) —
     # raise to 50 via NOBRAINR_RERANKER_MAX_CANDIDATES if it moves back.
     reranker_max_candidates: int = 8
+    # Rows of one source that may compete for the top slots; the others move
+    # behind the remaining sources. 0 = off.
+    search_max_per_source: int = 1
+    # Alert the named agents when the eval falls by more than this (absolute),
+    # or when more than this share of the day's searches ran without reranker.
+    quality_alert_drop: float = 0.05
+    quality_alert_fallback_share: float = 0.5
+    quality_alert_min_searches: int = 20
+    quality_alert_recipients: list[str] = ["bimavo-vpsfixer"]
     # RRF candidate pool: how many DB results to retrieve per branch before
     # fusion. 6× gives 300 candidates for limit=50 — ample diversity for RRF
     # without forcing the HNSW index to traverse thousands of nodes.

@@ -22,6 +22,7 @@ from nobrainr.config import settings
 from nobrainr.db import pool as db_pool
 from nobrainr.db import queries
 from nobrainr.embeddings import ollama as ollama_embed
+from nobrainr.services.result_shape import spread_sources
 
 logger = logging.getLogger("nobrainr")
 
@@ -465,6 +466,9 @@ async def search_memories_pipeline(
             results.append(row)
     else:
         results = all_results[0]
+
+    # Before reranking: only the first few candidates get scored.
+    results = spread_sources(results, settings.search_max_per_source)
 
     _rerank_skip_dominant = False
     if (

@@ -372,6 +372,13 @@ async def monitor_health() -> dict:
         anomalies.append(warning)
         logger.warning("Monitoring alert: %s", warning)
 
+    try:
+        from nobrainr.services.search_quality import alert_search_quality
+
+        anomalies.extend(await alert_search_quality())
+    except Exception:
+        logger.exception("Search quality check failed")
+
     # Web-search backend: an outage drains the Brave quota within hours,
     # so it alerts right away (2nd failed probe) instead of waiting for
     # the daily digest.

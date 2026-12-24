@@ -351,7 +351,7 @@ async def search_memories(
                 ORDER BY embedding::{_HV} <=> $1::{_HV}
                 LIMIT {overfetch}
             )
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    1 - (embedding <=> $1::{_VEC}) AS similarity,
@@ -480,7 +480,7 @@ async def fts_memories(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score,
                    verified_at, superseded_by, claim_kind,
@@ -555,7 +555,7 @@ async def _hybrid_search_rrf(
                 ORDER BY embedding::{_HV} <=> $1::{_HV}
                 LIMIT {inner_overfetch}
             )
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    1 - (embedding <=> $1::{_VEC}) AS similarity,
@@ -580,7 +580,7 @@ async def _hybrid_search_rrf(
         )
         fts_rows = await conn.fetch(
             f"""
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    ts_rank(
@@ -621,7 +621,7 @@ async def _hybrid_search_rrf(
                 project_ids=project_ids,
             )
             id_sql = f"""
-                SELECT id, content, summary, source_type, source_machine, tags, category,
+                SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                        confidence, metadata, created_at, updated_at, importance, stability,
                        access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                        1.0::real AS literal_score
@@ -756,7 +756,7 @@ async def _hybrid_search_rrf(
                         SELECT (e.id)::uuid AS id, e.weight
                           FROM unnest($1::uuid[], $2::float8[]) AS e(id, weight)
                     )
-                    SELECT m.id, m.content, m.summary, m.source_type, m.source_machine,
+                    SELECT m.id, m.content, m.summary, m.source_type, m.source_machine, m.source_ref,
                            m.tags, m.category, m.confidence, m.metadata,
                            m.created_at, m.updated_at, m.importance, m.stability,
                            m.access_count, m.last_accessed_at, m.quality_score,
@@ -811,7 +811,7 @@ async def _hybrid_search_rrf(
                     ),
                     member_memories AS (
                         SELECT DISTINCT ON (m.id)
-                               m.id, m.content, m.summary, m.source_type, m.source_machine,
+                               m.id, m.content, m.summary, m.source_type, m.source_machine, m.source_ref,
                                m.tags, m.category, m.confidence, m.metadata,
                                m.created_at, m.updated_at, m.importance, m.stability,
                                m.access_count, m.last_accessed_at, m.quality_score,

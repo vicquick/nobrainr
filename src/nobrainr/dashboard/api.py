@@ -21,6 +21,7 @@ from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, Embe
 from nobrainr.events import subscribe
 from nobrainr.extraction.llm import direct_slots_url
 from nobrainr.services import graph_projection as _gp
+from nobrainr.services.result_shape import oldest_first, spread_sources
 from nobrainr.services.graph_projection import (
     _GALAXY_CACHE_GZ_PATH,
     _GALAXY_CACHE_PATH,
@@ -1102,8 +1103,10 @@ async def api_brief(request: Request) -> JSONResponse:
         # trust ≠ relevance). The cross-encoder is what makes top-K precise;
         # Without its own budget the server kept scoring long after the hook
         # had hung up. Too slow or failed: hybrid order.
+        hit_pool = spread_sources(hit_pool, settings.search_max_per_source)
         hit_pool = await _rerank_im_budget(q, hit_pool, n_mem, _BRIEF_RERANK_BUDGET_S)
-        memories = hit_pool[:n_mem]
+        # The hook prints this list into the prompt as it is: newest last.
+        memories = oldest_first(hit_pool[:n_mem])
     except Exception:
         pass  # cards alone still brief the agent
 
