@@ -1502,68 +1502,6 @@ async def delete_memory(
 # Memory versioning (audit trail / time machine)
 # ──────────────────────────────────────────────
 
-async def record_memory_version(
-    memory_id: str,
-    change_type: str,
-    *,
-    change_reason: str | None = None,
-    changed_by: str | None = None,
-    source_memory_id: str | None = None,
-    similarity_score: float | None = None,
-    old_snapshot: dict | None = None,
-) -> int | None:
-    """Snapshot a memory's current state as a version record.
-
-    Call this BEFORE mutating the memory. For 'created' events, pass the
-    new content as old_snapshot since the memory doesn't exist yet.
-
-    Returns the version number, or None if the memory wasn't found.
-    """
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        # Get current state (or use provided snapshot for creation)
-        if old_snapshot is not None:
-            mem = old_snapshot
-        else:
-            row = await conn.fetchrow(
-                "SELECT content, summary, tags, category, confidence, metadata "
-                "FROM memories WHERE id = $1",
-                UUID(memory_id),
-            )
-            if not row:
-                return None
-            mem = dict(row)
-
-        # Next version number
-        max_ver = await conn.fetchval(
-            "SELECT COALESCE(MAX(version), -1) FROM memory_versions WHERE memory_id = $1",
-            UUID(memory_id),
-        )
-        version = max_ver + 1
-
-        await conn.execute(
-            """INSERT INTO memory_versions
-               (memory_id, version, content, summary, tags, category, confidence,
-                metadata, change_type, change_reason, changed_by,
-                source_memory_id, similarity_score)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)""",
-            UUID(memory_id),
-            version,
-            mem.get("content", ""),
-            mem.get("summary"),
-            mem.get("tags") or [],
-            mem.get("category"),
-            mem.get("confidence"),
-            json.dumps(mem.get("metadata") or {}),
-            change_type,
-            change_reason,
-            changed_by,
-            UUID(source_memory_id) if source_memory_id else None,
-            similarity_score,
-        )
-        return version
-
-
 async def get_memory_history(memory_id: str) -> list[dict]:
     """Get full version history for a memory, newest first."""
     pool = await get_pool()
@@ -5017,11 +4955,6 @@ async def get_research_candidates(
 # Interest signals (Phase 5)
 # ──────────────────────────────────────────────
 
-async def ensure_interest_signals_table() -> None:
-    """Compat no-op: ``interest_signals`` DDL is now owned by ``nobrainr.db.schema``."""
-    return None
-
-
 async def record_interest_signal(
     topic: str,
     signal_type: str,
@@ -5416,15 +5349,6 @@ def _affected(result: str) -> int:
     # asyncpg returns e.g. "UPDATE 42"
     parts = result.split()
     return int(parts[-1]) if parts else 0
-
-
-async def get_extraction_pending_count() -> int:
-    """Fast count of memories awaiting entity extraction."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT count(*) FROM memories WHERE extraction_status IS NULL OR extraction_status = 'failed'"
-        )
 
 
 async def reinforce_stability_from_traces(hours: int = 24) -> int:

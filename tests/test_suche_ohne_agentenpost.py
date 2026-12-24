@@ -215,8 +215,12 @@ def test_memory_search_excludes_unless_asked():
 def test_injection_endpoints_exclude_and_the_command_palette_does_not():
     from nobrainr.dashboard import api
 
-    for handler in (api.api_brief, api.api_smart_recall):
-        assert "default_exclude_categories(None, None)" in inspect.getsource(handler)
+    from nobrainr.chat import rag
+    from nobrainr.services import retrieval
+
+    for handler in (api.api_brief, api.api_smart_recall, rag.stream_chat_response):
+        assert "await knowledge_hits(" in inspect.getsource(handler)
+    assert "queries.default_exclude_categories(category, tags)" in inspect.getsource(retrieval.knowledge_hits)
     # failed-fix lane searches by tag and must keep its own filter
     assert 'tags=["error-pattern"], include_cold=True' in inspect.getsource(api.api_brief)
     assert "exclude_categories" not in inspect.getsource(api.api_recall)

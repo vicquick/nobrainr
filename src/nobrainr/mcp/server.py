@@ -2614,16 +2614,11 @@ async def distill_search(
         category: Filter by category.
     """
     from nobrainr.services.distill import distill_memories
+    from nobrainr.services.retrieval import knowledge_hits
 
-    embedding = await embed_text(query)
-    results = await queries.search_memories(
-        embedding=embedding,
-        text_query=query,
-        limit=limit,
-        threshold=threshold,
-        tags=tags,
-        category=category,
-    )
+    results = (await knowledge_hits(
+        query, limit=limit, threshold=threshold, tags=tags, category=category,
+    ))[:limit]
 
     distill_q = question or query
     result = await distill_memories(results, distill_q)

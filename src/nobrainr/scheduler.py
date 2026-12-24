@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Literal
 
 from nobrainr.config import settings
-from nobrainr.db import queries
+from nobrainr.db import queries, write_queue
 
 logger = logging.getLogger("nobrainr")
 
@@ -401,7 +401,6 @@ class Scheduler:
 
     async def _memory_write_worker(self) -> None:
         """Drain memory_write_queue FIFO via FOR UPDATE SKIP LOCKED."""
-        from nobrainr.db import write_queue
         from nobrainr.services.memory import store_memory_with_extraction
 
         logger.info("memory_write_worker started — draining memory_write_queue")
@@ -541,7 +540,6 @@ class Scheduler:
 
     async def _stale_processing_reaper(self) -> None:
         """Periodically reset memory_write_queue rows stuck in 'processing'."""
-        from nobrainr.db import write_queue
 
         await asyncio.sleep(STALE_PROCESSING_REAPER_INTERVAL)
 
@@ -710,6 +708,7 @@ class Scheduler:
                 importance_count = await queries.recompute_importance()
                 decay_count = await queries.decay_stability()
                 retention = await queries.analyze_tables()
+                queue_pruned = await write_queue.prune_old_completed()
             finally:
                 await conn.execute("SELECT pg_advisory_unlock($1)", LOCK_KEY)
 
@@ -719,6 +718,7 @@ class Scheduler:
             "audit_log_pruned": retention["audit_log_pruned"],
             "memory_versions_pruned": retention["memory_versions_pruned"],
             "scheduler_runs_pruned": retention.get("scheduler_runs_pruned", 0),
+            "write_queue_pruned": queue_pruned,
             "ran_at": datetime.now().isoformat(),
         }
 

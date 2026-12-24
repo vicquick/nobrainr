@@ -21,7 +21,8 @@ from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, Embe
 from nobrainr.events import subscribe
 from nobrainr.extraction.llm import direct_slots_url
 from nobrainr.services import graph_projection as _gp
-from nobrainr.services.result_shape import oldest_first, spread_sources
+from nobrainr.services.result_shape import oldest_first
+from nobrainr.services.retrieval import knowledge_hits
 from nobrainr.services.graph_projection import (
     _GALAXY_CACHE_GZ_PATH,
     _GALAXY_CACHE_PATH,
@@ -564,6 +565,7 @@ async def api_memories(request: Request) -> JSONResponse:
                 source_machine=source_machine,
                 text_query=q,
                 exclude_categories=exclude_categories,
+                include_cold=queries.asks_for_messages(category, tags),
             )
         else:
             # FTS-only fallback: zero vector disables vector branch, FTS still runs
@@ -576,6 +578,7 @@ async def api_memories(request: Request) -> JSONResponse:
                 source_machine=source_machine,
                 text_query=q,
                 exclude_categories=exclude_categories,
+                include_cold=queries.asks_for_messages(category, tags),
             )
         if min_quality is not None:
             memories = [m for m in memories if (m.get("quality_score") or 0) >= min_quality]
@@ -1027,12 +1030,7 @@ async def api_smart_recall(request: Request) -> JSONResponse:
         return JSONResponse(await queries.fts_memories(
             q, limit=limit, exclude_categories=exclude_categories,
         ))
-    results = await queries.search_memories(
-        embedding=embedding, limit=limit, threshold=0.25,
-        text_query=q,  # hybrid mode: vector + FTS
-        exclude_categories=exclude_categories,
-    )
-    return JSONResponse(results)
+    return JSONResponse((await knowledge_hits(q, embedding=embedding, limit=limit))[:limit])
 
 
 async def api_brief(request: Request) -> JSONResponse:
@@ -1088,21 +1086,12 @@ async def api_brief(request: Request) -> JSONResponse:
     embedding: list[float] | None = None
     try:
         embedding = await embed_text(q)
-        hits = await queries.search_memories(
-            embedding=embedding, limit=n_mem * 3, threshold=0.25, text_query=q,
-            # Injected into every prompt: knowledge only, no agent messages.
-            exclude_categories=queries.default_exclude_categories(None, None),
-        )
-        hit_pool = [
-            h for h in hits
-            if (h.get("trust_score") is None or h["trust_score"] >= trust_floor)
-        ]
+        hit_pool = await knowledge_hits(q, embedding=embedding, limit=n_mem, trust_floor=trust_floor)
         # M2 fix (2026-08-11): this path served RAW hybrid rank — injection
         # precision measured 0.20 (v2 era) and 0.225 (v3, trust floor alone:
         # trust ≠ relevance). The cross-encoder is what makes top-K precise;
         # Without its own budget the server kept scoring long after the hook
         # had hung up. Too slow or failed: hybrid order.
-        hit_pool = spread_sources(hit_pool, settings.search_max_per_source)
         hit_pool = await _rerank_im_budget(q, hit_pool, n_mem, _BRIEF_RERANK_BUDGET_S)
         # The hook prints this list into the prompt as it is: newest last.
         memories = oldest_first(hit_pool[:n_mem])

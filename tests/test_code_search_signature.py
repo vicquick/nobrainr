@@ -76,14 +76,14 @@ async def test_code_search_calls_search_memories_with_valid_signature():
 async def test_distill_search_calls_search_memories_with_valid_signature():
     fake_rows = [{"id": "01a20000-0000-7000-8000-000000000002", "content": "fact"}]
     fake_search, calls = _signature_checked_search(fake_rows)
-    with patch.object(mcp_server, "embed_text", AsyncMock(return_value=[0.1, 0.2])), \
+    with patch("nobrainr.embeddings.ollama.embed_text", AsyncMock(return_value=[0.1, 0.2])), \
          patch.object(db_queries, "search_memories", side_effect=fake_search), \
          patch("nobrainr.services.distill.distill_memories", AsyncMock(return_value={"answer": "ok"})):
         result = await mcp_server.distill_search(query="gaeb parser", limit=7, threshold=0.4)
 
     assert len(calls) == 1
     assert calls[0]["text_query"] == "gaeb parser"
-    assert calls[0]["limit"] == 7
+    assert calls[0]["limit"] == 21  # overfetch: one row per source goes first
     assert calls[0]["threshold"] == 0.4
     assert result["search_query"] == "gaeb parser"
     assert result["answer"] == "ok"

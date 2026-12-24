@@ -49,7 +49,6 @@ import os
 import random
 import stat
 import time
-from contextlib import asynccontextmanager
 from collections.abc import Iterable
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -117,31 +116,6 @@ def copy_context_without_live_park() -> contextvars.Context:
     ctx = contextvars.copy_context()
     ctx.run(_live_park_done.set, False)
     return ctx
-
-
-@asynccontextmanager
-async def pre_park_for_batch(
-    caller_kind: str = "scheduler",
-    *,
-    max_wait_s: float | None = None,
-):
-    """Pre-park once before a bounded batch row, then mark ``_live_park_done``
-    so inner LLM calls do not park a second time inside the row timeout."""
-    park_token = None
-    try:
-        if not (
-            settings.llm_remote_mode == "split"
-            and split_prefers_remote(caller_kind)
-        ):
-            await wait_for_live_quiet(caller_kind, max_wait_s=max_wait_s)
-        park_token = _live_park_done.set(True)
-    except Exception:
-        pass
-    try:
-        yield
-    finally:
-        if park_token is not None:
-            _live_park_done.reset(park_token)
 
 
 # Scheduler-in-flight gauge (2026-05-01).

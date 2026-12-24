@@ -324,6 +324,41 @@ _persist_search_trace = persist_search_trace
 # Primary hybrid search pipeline
 # ──────────────────────────────────────────────
 
+async def knowledge_hits(
+    query: str,
+    *,
+    limit: int,
+    embedding: list[float] | None = None,
+    threshold: float = 0.25,
+    trust_floor: float | None = None,
+    tags: list[str] | None = None,
+    category: str | None = None,
+) -> list[dict]:
+    """Hits that may go into a prompt: the one fast way to them, without any LLM.
+
+    Agent messages stay out unless ``category`` or ``tags`` ask for them, rows
+    below ``trust_floor`` are dropped (unscored rows pass), and only the best row
+    of each source competes for the first places. Returns up to ``3 * limit`` rows
+    in hybrid order, so the caller can rerank or simply cut. For the full pipeline
+    use search_memories_pipeline().
+    """
+    if embedding is None:
+        embedding = await ollama_embed.embed_text(query)
+    hits = await queries.search_memories(
+        embedding=embedding,
+        limit=limit * 3,
+        threshold=threshold,
+        text_query=query,
+        tags=tags,
+        category=category,
+        include_cold=queries.asks_for_messages(category, tags),
+        exclude_categories=queries.default_exclude_categories(category, tags),
+    )
+    if trust_floor is not None:
+        hits = [h for h in hits if h.get("trust_score") is None or h["trust_score"] >= trust_floor]
+    return spread_sources(hits, settings.search_max_per_source)
+
+
 async def search_memories_pipeline(
     query: str,
     *,

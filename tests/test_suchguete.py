@@ -72,3 +72,23 @@ async def test_alert_is_sent_once_a_day():
     assert found == ["schlechter"] and send.await_count == 1
     found, send = await _alert(1)
     assert found == ["schlechter"] and send.await_count == 0
+
+
+async def test_prompt_hits_leave_out_messages_distrusted_rows_and_repeated_sources():
+    from nobrainr.services import retrieval
+
+    rows = [
+        {**_row(1, "chat#1"), "trust_score": 0.9},
+        {**_row(2, "chat#2"), "trust_score": 0.9},
+        {**_row(3), "trust_score": 0.2},
+        {**_row(4), "trust_score": None},
+    ]
+    search = AsyncMock(return_value=rows)
+    with patch.object(retrieval.queries, "search_memories", search):
+        hits = await retrieval.knowledge_hits("q", embedding=[0.1], limit=2, trust_floor=0.6)
+        assert [h["id"] for h in hits] == [1, 4, 2]
+        assert search.await_args.kwargs["exclude_categories"] == ["agent-comm"]
+        assert search.await_args.kwargs["include_cold"] is False
+        await retrieval.knowledge_hits("q", embedding=[0.1], limit=2, category="agent-comm")
+        assert search.await_args.kwargs["include_cold"] is True
+        assert search.await_args.kwargs["exclude_categories"] is None
