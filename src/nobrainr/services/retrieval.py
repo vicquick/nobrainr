@@ -154,6 +154,33 @@ _extract_temporal_bounds = extract_temporal_bounds
 # Session brief (context cards)
 # ──────────────────────────────────────────────
 
+def _card(row) -> dict:
+    return {
+        "title": row["title"],
+        "brief": row["body"],
+        "subject": row["subject_key"],
+        "trust_score": row["trust_score"],
+        "built_at": str(row["built_at"]),
+        "published_accuracy": row["published_accuracy"],
+    }
+
+
+async def _project_page(pool, project_id: str) -> dict | None:
+    """The page card_builder keeps for a project, unless the fact check failed it."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.title, c.body, c.subject_key, c.trust_score, c.built_at, c.published_accuracy
+            FROM context_cards c
+            JOIN projects p ON p.canonical = c.subject_key
+            WHERE c.subject_type = 'project' AND p.id = $1::uuid
+              AND (c.published_accuracy IS NULL OR c.published_accuracy >= 0.5)
+            """,
+            project_id,
+        )
+    return _card(row) if row else None
+
+
 async def get_session_brief(task: str | None = None, limit: int = 5, project: str | None = None) -> dict:
     """Return pre-thought, trust-filtered context cards for a task (or newest cards).
 
@@ -197,18 +224,7 @@ async def get_session_brief(task: str | None = None, limit: int = 5, project: st
         logger.exception("session_brief query failed")
         return {"cards": [], "count": 0, "error": "brief lookup failed"}
 
-    cards = [
-        {
-            "title": r["title"],
-            "brief": r["body"],
-            "subject": r["subject_key"],
-            "trust_score": r["trust_score"],
-            "built_at": str(r["built_at"]),
-            "published_accuracy": r["published_accuracy"],
-        }
-        for r in rows
-        if (r["score"] or 0) > 0.05
-    ]
+    cards = [_card(r) for r in rows if (r["score"] or 0) > 0.05]
     if project:
         from nobrainr.services.projects import filter_ids, load_registry, resolve
 
@@ -221,6 +237,9 @@ async def get_session_brief(task: str | None = None, limit: int = 5, project: st
                 return bool(hit) and hit.id not in keep
 
             cards = [c for c in cards if not _foreign(c["subject"])]
+            page = await _project_page(pool, keep[0])  # the project itself, then its predecessors
+            if page:
+                cards = [page, *(c for c in cards if c["subject"] != page["subject"])][:limit]
     out: dict = {"cards": cards, "count": len(cards)}
     if not task:
         out["hinweis"] = "ohne task: neueste Karten — mit task kommen die passenden"
@@ -337,8 +356,8 @@ async def knowledge_hits(
     """Hits that may go into a prompt: the one fast way to them, without any LLM.
 
     Agent messages stay out unless ``category`` or ``tags`` ask for them, rows
-    below ``trust_floor`` are dropped (unscored rows pass), and only the best row
-    of each source competes for the first places. Returns up to ``3 * limit`` rows
+    below ``trust_floor`` are dropped (unscored rows pass), and sources are spread
+    if ``search_max_per_source`` says so. Returns up to ``3 * limit`` rows
     in hybrid order, so the caller can rerank or simply cut. For the full pipeline
     use search_memories_pipeline().
     """

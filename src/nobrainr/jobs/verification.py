@@ -626,9 +626,44 @@ async def _build_card(pool, subject_type: str, subject_key: str,
         )
     return {"built": True}
 
+# What a project page is made of: decisions and lessons, newest first.
+_PROJECT_CARD_SQL = """
+    SELECT m.id, m.content, m.summary, m.created_at, m.updated_at AS mupd, m.trust_score
+    FROM memories m
+    WHERE m.project_id = $1
+      AND m.tier < 3 AND m.superseded_by IS NULL
+      AND (m.valid_to IS NULL OR m.valid_to > now())
+      AND COALESCE(m.trust_score, 0.5) >= $2
+      AND m.category IN ('decision', 'architecture', 'infrastructure', 'deployment', 'debugging', 'patterns')
+    ORDER BY (m.category = 'decision') DESC, m.updated_at DESC
+    LIMIT 20
+"""
+
+
 async def card_builder() -> dict:
     pool = await get_pool()
     built = skipped = 0
+
+    # 0) One page per active project; session_brief(project=...) puts it first.
+    async with pool.acquire() as conn:
+        projects = await conn.fetch(
+            # longest without a build first, so a busy project cannot starve the others
+            """
+            SELECT p.id, p.canonical
+            FROM projects p
+            LEFT JOIN context_cards c ON c.subject_type = 'project' AND c.subject_key = p.canonical
+            WHERE p.status = 'aktiv'
+            ORDER BY c.built_at NULLS FIRST, p.canonical
+            """
+        )
+    for p in projects:
+        if built >= settings.card_builder_max_builds_per_run // 2:
+            break  # leave room for the entity cards
+        await _yield_to_live_requests()
+        r = await _build_card(pool, "project", p["canonical"], f"Project {p['canonical']}",
+                              _PROJECT_CARD_SQL, p["id"], settings.card_min_trust)
+        built += bool(r and r.get("built"))
+        skipped += bool(r and r.get("skipped"))
 
     # 1) Top active entities by memory linkage (the graph's centers of mass).
     async with pool.acquire() as conn:

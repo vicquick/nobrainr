@@ -241,6 +241,23 @@ def default_exclude_categories(
     return excluded
 
 
+def _with_similarity(
+    rrf: dict[str, float], rows: dict, branches: dict[str, list[dict]], weight: float,
+) -> dict[str, float]:
+    """Order for fused hits: rank fusion plus ``weight`` times cosine similarity.
+
+    Ranks alone throw away how close a hit is. Literal matches (branch ``id``)
+    count as fully similar, rows without a vector as average, so neither falls
+    behind rows that merely resemble the query.
+    """
+    known = {r: float(rows[r]["similarity"]) for r in rrf if rows[r].get("similarity") is not None}
+    average = sum(known.values()) / len(known) if known else 0.0
+    return {
+        r: score + weight * (1.0 if any(b["branch"] == "id" for b in branches.get(r, ())) else known.get(r, average))
+        for r, score in rrf.items()
+    }
+
+
 def _drop_weak(results: list[dict]) -> list[dict]:
     """Drop hits below half of the best similarity. Rows without a vector
     (RECORD_ONLY, or not embedded yet) were found by their words and stay."""
@@ -926,11 +943,8 @@ async def _hybrid_search_rrf(
                 ts = None
             return float(ts) if ts is not None else 0.5
 
-        all_sorted = sorted(
-            rrf_scores,
-            key=lambda r: (rrf_scores[r], _trust_of(r)),
-            reverse=True,
-        )
+        fused = _with_similarity(rrf_scores, rows_by_id, matched_branches, _cfg.fusion_similarity_weight)
+        all_sorted = sorted(rrf_scores, key=lambda r: (fused[r], _trust_of(r)), reverse=True)
 
         # Source diversity cap: no single source_type > 50% of results.
         # Without this, chatgpt (73.6% of corpus) dominates every query
@@ -4276,7 +4290,8 @@ async def get_cross_machine_clusters(limit: int = 3) -> list[dict]:
                 e.entity_type,
                 array_agg(DISTINCT m.source_machine) as machines,
                 count(DISTINCT m.source_machine) as machine_count,
-                array_agg(DISTINCT LEFT(m.content, 300)) as memory_contents
+                array_agg(DISTINCT LEFT(m.content, 300)) as memory_contents,
+                array_agg(m.id ORDER BY LEFT(m.content, 300)) as memory_ids
             FROM entities e
             JOIN entity_memories em ON em.entity_id = e.id
             JOIN memories m ON m.id = em.memory_id

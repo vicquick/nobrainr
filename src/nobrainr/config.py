@@ -345,9 +345,14 @@ class Settings(BaseSettings):
     # CPU work was spent anyway. On GPU 50 docs took 0.87s (2026-07-05) —
     # raise to 50 via NOBRAINR_RERANKER_MAX_CANDIDATES if it moves back.
     reranker_max_candidates: int = 8
-    # Rows of one source that may compete for the top slots; the others move
-    # behind the remaining sources. 0 = off.
-    search_max_per_source: int = 1
+    # Share of cosine similarity in the hybrid order (queries._with_similarity).
+    # 458 test questions without reranker, 2026-12-24: 0 -> MRR 0.364, 0.08-0.16 ->
+    # 0.44 with the same or better recall; confirmed on held-out halves.
+    fusion_similarity_weight: float = 0.1
+    # At most this many rows of one source compete for the first places; 0 = off.
+    # Off on purpose: on the same questions 1 lost 43 more answers (177 -> 220
+    # without any hit), 3 still lost 16. Here siblings carry different facts.
+    search_max_per_source: int = 0
     # Alert the named agents when the eval falls by more than this (absolute),
     # or when more than this share of the day's searches ran without reranker.
     quality_alert_drop: float = 0.05

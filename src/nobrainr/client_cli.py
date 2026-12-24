@@ -485,6 +485,12 @@ def _cmd_get(client: NobrainrClient, args: argparse.Namespace) -> int:
     return _emit(res, args.json, fmt)
 
 
+def _session_metadata() -> dict[str, str] | None:
+    """Which agent session wrote this: leads from a memory back to its transcript."""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    return {"session_id": session[:80], "session_host": socket.gethostname()} if session else None
+
+
 def _cmd_store(client: NobrainrClient, args: argparse.Namespace) -> int:
     content = sys.stdin.read() if args.stdin else args.content
     if not content or not content.strip():
@@ -496,6 +502,7 @@ def _cmd_store(client: NobrainrClient, args: argparse.Namespace) -> int:
             "tags": _csv(args.tags),
             "category": args.category,
             "source_machine": _default_machine(args.machine),
+            **({"metadata": meta} if (meta := _session_metadata()) else {}),
         },
     )
 

@@ -1337,7 +1337,9 @@ async def api_memory_source(request: Request) -> JSONResponse:
       - crawl → {kind:'web', url:<source_ref>}
       - github → {kind:'github', ref:<source_ref>, url:'https://github.com/<owner>/<repo>'}
       - chatgpt / claude → {kind:'thread', conversation_id, url:'/api/conversations/<id>'}
-      - sticky_notes / session / manual → {kind:'inline', content:<excerpt>}
+      - written by a job from other memories → {kind:'derived', sources:[{id, summary, url}]}
+      - stored by an agent session → {kind:'session', session_id, host, content}
+      - sticky_notes / manual → {kind:'inline', content:<excerpt>}
     """
     memory_id = request.path_params["memory_id"]
     if not _valid_uuid(memory_id):
@@ -1384,6 +1386,23 @@ async def api_memory_source(request: Request) -> JSONResponse:
                 "kind": "thread", "conversation_id": conv_id,
                 "url": f"/api/conversations/{conv_id}",
             })
+    # Written by a job from other memories: lead to those.
+    derived = metadata.get("source_memory_ids") if isinstance(metadata, dict) else None
+    if isinstance(derived, list) and derived:
+        found = [await queries.get_memory(i) for i in derived[:20] if isinstance(i, str) and _valid_uuid(i)]
+        return JSONResponse({
+            "kind": "derived",
+            "sources": [
+                {"id": str(m["id"]), "summary": m.get("summary") or (m.get("content") or "")[:200],
+                 "url": f"/api/memories/{m['id']}"}
+                for m in found if m
+            ],
+        })
+    if isinstance(metadata, dict) and metadata.get("session_id"):
+        return JSONResponse({
+            "kind": "session", "session_id": metadata["session_id"], "host": metadata.get("session_host"),
+            "content": (mem.get("content") or "")[:2000],
+        })
     # Fallback: show source_ref as plain string
     return JSONResponse({
         "kind": "inline",

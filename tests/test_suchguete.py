@@ -74,7 +74,7 @@ async def test_alert_is_sent_once_a_day():
     assert found == ["schlechter"] and send.await_count == 0
 
 
-async def test_prompt_hits_leave_out_messages_distrusted_rows_and_repeated_sources():
+async def test_prompt_hits_leave_out_messages_distrusted_rows_and_repeated_sources(monkeypatch):
     from nobrainr.services import retrieval
 
     rows = [
@@ -86,9 +86,24 @@ async def test_prompt_hits_leave_out_messages_distrusted_rows_and_repeated_sourc
     search = AsyncMock(return_value=rows)
     with patch.object(retrieval.queries, "search_memories", search):
         hits = await retrieval.knowledge_hits("q", embedding=[0.1], limit=2, trust_floor=0.6)
+        assert [h["id"] for h in hits] == [1, 2, 4], "source spreading is off by default"
+        monkeypatch.setattr(retrieval.settings, "search_max_per_source", 1)
+        hits = await retrieval.knowledge_hits("q", embedding=[0.1], limit=2, trust_floor=0.6)
         assert [h["id"] for h in hits] == [1, 4, 2]
         assert search.await_args.kwargs["exclude_categories"] == ["agent-comm"]
         assert search.await_args.kwargs["include_cold"] is False
         await retrieval.knowledge_hits("q", embedding=[0.1], limit=2, category="agent-comm")
         assert search.await_args.kwargs["include_cold"] is True
         assert search.await_args.kwargs["exclude_categories"] is None
+
+
+def test_similarity_decides_between_close_ranks_but_not_over_literal_hits():
+    from nobrainr.db.queries import _with_similarity
+
+    rrf = {"near": 1 / 62, "far": 1 / 61, "literal": 1 / 61, "message": 1 / 61}
+    rows = {"near": {"similarity": 0.8}, "far": {"similarity": 0.4}, "literal": {"similarity": 0.1},
+            "message": {"similarity": None}}
+    branches = {"literal": [{"branch": "id", "rank": 1}]}
+    fused = _with_similarity(rrf, rows, branches, 0.1)
+    assert sorted(fused, key=fused.get, reverse=True) == ["literal", "near", "message", "far"]
+    assert _with_similarity(rrf, rows, branches, 0.0) == rrf

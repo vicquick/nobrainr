@@ -124,3 +124,50 @@ async def test_reinforcement_reads_the_search_log(pool):
     assert await queries.reinforce_stability_from_traces() == 1
     assert await pool.fetchval("SELECT stability FROM memories") == pytest.approx(0.55)
     assert await queries.decay_stability() == 0
+
+
+async def test_project_page_is_built_from_its_own_notes_and_served_first(pool, monkeypatch):
+    from nobrainr.jobs import verification
+    from nobrainr.services import projects, retrieval
+
+    await pool.execute("DELETE FROM context_cards")
+    await pool.execute("UPDATE projects SET status = 'test' WHERE canonical <> 'nobrainr'")
+    pid = await pool.fetchval("SELECT id FROM projects WHERE canonical = 'nobrainr'")
+    monkeypatch.setattr(projects, "_cache", None, raising=False)
+    for i in range(4):
+        await _store(f"Entscheid {i}", i, category="decision")
+    await pool.execute("UPDATE memories SET project_id = $1, trust_score = 0.8", pid)
+    await _store("fremder Entscheid", 9, category="decision")
+
+    seen = []
+
+    async def chat(**kw):
+        seen.append(kw["user"])
+        return {"title": "nobrainr", "brief": "Stand des Projekts, dicht und aktuell beschrieben."}
+
+    async def nothing():
+        return None
+
+    monkeypatch.setattr(verification, "ollama_chat", chat)
+    monkeypatch.setattr(verification, "_yield_to_live_requests", nothing)
+    try:
+        assert (await verification.card_builder())["built"] == 1
+        assert "Entscheid 3" in seen[0] and "fremder" not in seen[0]
+        assert (await verification.card_builder())["skipped_unchanged"] == 1
+        brief = await retrieval.get_session_brief(task="etwas anderes", project="nobrainr")
+        assert brief["cards"][0]["subject"] == "nobrainr"
+    finally:
+        await pool.execute("UPDATE projects SET status = 'aktiv' WHERE status = 'test'")
+
+
+async def test_cross_machine_clusters_name_their_sources(pool):
+    ids = [await _store("Notiz A", 1, source_machine="a"), await _store("Notiz B", 2, source_machine="b")]
+    await pool.execute("DELETE FROM entities")
+    eid = await pool.fetchval(
+        "INSERT INTO entities (name, entity_type, canonical_name) VALUES ('X', 'service', 'x') RETURNING id"
+    )
+    for mid in ids:
+        await pool.execute("INSERT INTO entity_memories (memory_id, entity_id) VALUES ($1::uuid, $2)", mid, eid)
+    await pool.execute("UPDATE memories SET category = 'insight'")
+    cluster = (await queries.get_cross_machine_clusters(3))[0]
+    assert {str(i) for i in cluster["memory_ids"]} == set(ids)
