@@ -125,9 +125,20 @@ CREATE OR REPLACE FUNCTION nb_unaccent(text) RETURNS text
     AS $$ SELECT public.unaccent($1) $$;
 -- Contextual BM25: the FTS index now includes fts_context (situational
 -- prefix) alongside content + search_keys (fact-augmented key expansion).
--- Dropping and recreating the old index is safe — any query that reads the
--- index will fall through to a seq scan for the few seconds of the rebuild.
-DROP INDEX IF EXISTS idx_memories_content_fts;
+-- Only an index without fts_context is dropped. An unconditional DROP here
+-- rebuilt the index on every start and held memories exclusively locked for
+-- the whole build: minutes without any memory or message (2026-12-24).
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = current_schema()
+          AND indexname = 'idx_memories_content_fts'
+          AND position('fts_context' IN indexdef) = 0
+    ) THEN
+        DROP INDEX idx_memories_content_fts;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_memories_content_fts
     ON memories USING gin (
         to_tsvector(
