@@ -1345,6 +1345,10 @@ async def update_memory(
         return await get_memory(memory_id)
 
     params.append(UUID(memory_id))
+    # Marking a message read twice must not rewrite the row: tags are indexed,
+    # so each write touches every index and queues behind other readers.
+    only_tags_added = len(sets) == 1 and bool(add_tags) and tags is None
+    unless_present = " AND NOT (COALESCE(tags, '{}') @> $1::text[])" if only_tags_added else ""
     set_clause = ", ".join(sets)
 
     async with pool.acquire() as conn:
@@ -1359,7 +1363,7 @@ async def update_memory(
             row = await conn.fetchrow(
                 f"""
                 UPDATE memories SET {set_clause}
-                WHERE id = ${idx}
+                WHERE id = ${idx}{unless_present}
                 RETURNING id, content, summary, source_type, source_machine,
                           tags, category, confidence, metadata, created_at, updated_at
                 """,
@@ -1368,6 +1372,8 @@ async def update_memory(
         result = _row_to_dict(row) if row else None
         if result:
             publish("memory_updated", {"id": memory_id})
+        elif only_tags_added:
+            return await get_memory(memory_id)
         return result
 
 
@@ -1675,16 +1681,26 @@ async def query_memories(
     params.extend([limit, offset])
     where = " AND ".join(conditions)
 
+    # Unread mail: the planner walks created_at backwards and passes every read
+    # row until LIMIT is full (>30 s for a mailbox with 11,700 read messages,
+    # 24.12.2026). Collecting the matches through the tag index first takes
+    # well under a second there.
+    hits, page = "", f"LIMIT ${idx} OFFSET ${idx + 1}"
+    if tags and exclude_tags:
+        hits = f"WITH hits AS MATERIALIZED (SELECT id, created_at FROM memories WHERE {where})"
+        where, page = f"id IN (SELECT id FROM hits ORDER BY created_at DESC, id {page})", ""
+
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
+            {hits}
             SELECT id, content, summary, source_type, source_machine, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    quality_score
             FROM memories
             WHERE {where}
             ORDER BY created_at DESC
-            LIMIT ${idx} OFFSET ${idx + 1}
+            {page}
             """,
             *params,
         )

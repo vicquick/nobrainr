@@ -171,3 +171,25 @@ async def test_cross_machine_clusters_name_their_sources(pool):
     await pool.execute("UPDATE memories SET category = 'insight'")
     cluster = (await queries.get_cross_machine_clusters(3))[0]
     assert {str(i) for i in cluster["memory_ids"]} == set(ids)
+
+
+async def test_unread_mail_comes_newest_first_and_read_marks_are_written_once(pool, monkeypatch):
+    ids = [await _store(f"Post {i}", i, tags=["to:x"]) for i in range(5)]
+    for i, mid in enumerate(ids):
+        await pool.execute(
+            "UPDATE memories SET created_at = now() - make_interval(mins => $2) WHERE id = $1::uuid", mid, 10 - i)
+    marked = await queries.update_memory(ids[4], add_tags=["read:x"])
+    assert "read:x" in marked["tags"]
+    events = []
+    monkeypatch.setattr(queries, "publish", lambda name, data: events.append(name))
+    again = await queries.update_memory(ids[4], add_tags=["read:x"])
+    assert str(again["id"]) == ids[4] and again["tags"].count("read:x") == 1
+    assert events == [], "a repeated mark writes nothing"
+    assert await queries.update_memory("00000000-0000-0000-0000-000000000001", add_tags=["read:x"]) is None
+
+    async def unread(**kw):
+        return [str(r["id"]) for r in await queries.query_memories(tags=["to:x"], exclude_tags=["read:x"], **kw)]
+
+    assert await unread(limit=10) == ids[3::-1]
+    assert await unread(limit=2) == [ids[3], ids[2]]
+    assert await unread(limit=2, offset=2) == [ids[1], ids[0]]
