@@ -1,6 +1,17 @@
 """Database schema initialization and migrations."""
 
+import asyncio
+import hashlib
+import logging
+
+import asyncpg
+
 from nobrainr.config import settings
+
+logger = logging.getLogger("nobrainr")
+
+SCHEMA_LOCK_ATTEMPTS = 20
+SCHEMA_LOCK_PAUSE_S = 10
 
 SCHEMA_SQL = f"""
 -- Extensions
@@ -1211,9 +1222,44 @@ CREATE TABLE IF NOT EXISTS community_summaries (
 """
 
 
-async def init_schema(pool) -> None:
+SCHEMA_DIGEST = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
+
+
+async def init_schema(pool) -> bool:
+    """Apply SCHEMA_SQL if it differs from what this database last got; True if applied.
+
+    Replaying it on every start takes exclusive locks on the busiest tables even
+    when nothing changed, so each deploy could stall all readers behind it. An
+    unchanged schema is now one SELECT. A changed one waits at most 15 s per lock
+    and rolls back as a whole, so readers never queue behind a waiting start.
+    """
     from nobrainr.services.projects import ensure_seed
 
     async with pool.acquire() as conn:
-        await conn.execute(SCHEMA_SQL)
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_state ("
+            " id boolean PRIMARY KEY DEFAULT true CHECK (id),"
+            " digest text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
+        )
+        applied = False
+        for attempt in range(1, SCHEMA_LOCK_ATTEMPTS + 1):
+            if await conn.fetchval("SELECT digest FROM schema_state") == SCHEMA_DIGEST:
+                break
+            try:
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL lock_timeout = '15s'")
+                    await conn.execute(SCHEMA_SQL)
+                    await conn.execute(
+                        "INSERT INTO schema_state (digest) VALUES ($1)"
+                        " ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, applied_at = now()",
+                        SCHEMA_DIGEST,
+                    )
+                applied = True
+                break
+            except asyncpg.LockNotAvailableError:
+                if attempt == SCHEMA_LOCK_ATTEMPTS:
+                    raise
+                logger.warning("schema: lock not free, attempt %d/%d", attempt, SCHEMA_LOCK_ATTEMPTS)
+                await asyncio.sleep(SCHEMA_LOCK_PAUSE_S)
         await ensure_seed(conn)
+    return applied
