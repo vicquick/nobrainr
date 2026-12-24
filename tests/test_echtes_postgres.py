@@ -1,0 +1,126 @@
+"""The SQL the mocks cannot check, on a throwaway Postgres (CI sets NOBRAINR_TEST_PG)."""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import asyncpg
+import pytest
+
+from nobrainr.db import pool as db_pool
+from nobrainr.db import queries, schema
+from nobrainr.services import comms
+
+pytestmark = pytest.mark.skipif(not os.environ.get("NOBRAINR_TEST_PG"), reason="needs a throwaway Postgres (CI)")
+
+DIM = queries._cfg.embedding_dimensions
+
+
+def _vec(axis: int) -> list[float]:
+    return [1.0 if i == axis else 0.0 for i in range(DIM)]
+
+
+@pytest.fixture
+async def pool(monkeypatch):
+    monkeypatch.setattr(db_pool.settings, "database_url", os.environ["NOBRAINR_TEST_PG"])
+    monkeypatch.setattr(db_pool, "_pool", None)
+    raw = await asyncpg.connect(os.environ["NOBRAINR_TEST_PG"])
+    await raw.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    await raw.close()
+    p = await db_pool.get_pool()
+    await schema.init_schema(p)
+    await p.execute("TRUNCATE memories CASCADE")
+    yield p
+    await db_pool.close_pool()
+
+
+async def _store(text: str, axis: int = 0, **kw) -> str:
+    return (await queries.store_memory(text, _vec(axis), **kw))["id"]
+
+
+async def test_message_is_delivered_and_found_by_words_but_is_no_knowledge(pool):
+    sent = await comms.send_message(to="agent-b", subject="Deploy", body="Zug Waldmeister fertig", from_agent="agent-a")
+    row = await pool.fetchrow("SELECT * FROM memories WHERE id = $1::uuid", sent["memory_id"])
+    assert row["embedding"] is None and row["tier"] == 3 and row["extraction_status"] == queries.RECORD_ONLY
+
+    inbox = await comms.get_inbox("agent-b")
+    assert [m["memory_id"] for m in inbox["messages"]] == [sent["memory_id"]]
+
+    hits = await queries.search_memories(
+        embedding=_vec(0), text_query="Waldmeister", threshold=0.0, include_cold=True, category="agent-comm",
+    )
+    assert [str(h["id"]) for h in hits] == [sent["memory_id"]]
+    assert await queries.get_unextracted_memories(10) == []
+    assert await queries.get_unscored_memories(10) == []
+
+
+async def test_search_returns_the_source_and_skips_superseded_rows(pool):
+    keep = await _store("Traefik beendet TLS", 1, source_ref="chat#1")
+    gone = await _store("Traefik beendet TLS nicht", 1)
+    await queries.supersede_memory(gone, keep, reason="test")
+    hits = await queries.search_memories(embedding=_vec(1), text_query="Traefik", threshold=0.0)
+    assert [(str(h["id"]), h["source_ref"]) for h in hits] == [(keep, "chat#1")]
+
+
+async def test_scores_do_not_touch_the_vector_indexes_or_updated_at(pool):
+    for i in range(20):
+        await _store(f"Eintrag {i}", i)
+    await pool.execute("VACUUM memories")
+    before = await pool.fetchval("SELECT max(updated_at) FROM memories")
+    assert await queries.recompute_trust() == 20
+    assert await queries.recompute_trust() == 0
+    assert await queries.recompute_importance() == 20
+    assert await pool.fetchval("SELECT max(updated_at) FROM memories") == before
+    assert await pool.fetchval("SELECT count(*) FROM memories WHERE trust_score BETWEEN 0 AND 1") == 20
+    indexed = await pool.fetchval(
+        "SELECT count(*) FROM pg_indexes WHERE tablename = 'memories'"
+        " AND indexdef ~ '(trust_score|importance|stability|access_count|last_accessed_at)'"
+    )
+    assert indexed == 0
+
+
+async def test_updated_at_moves_when_the_content_changes(pool):
+    mid = await _store("alt")
+    before = await pool.fetchval("SELECT updated_at FROM memories")
+    await queries.update_memory(mid, content="neu", embedding=_vec(2))
+    assert await pool.fetchval("SELECT updated_at FROM memories") > before
+
+
+async def test_feedback_survives_the_next_importance_run(pool):
+    good, bad = await _store("gut", 1), await _store("schlecht", 2)
+    for mid, votes in ((good, [True] * 5 + [False]), (bad, [False] * 6)):
+        await pool.executemany(
+            "INSERT INTO memory_outcomes (memory_id, was_useful) VALUES ($1::uuid, $2)", [(mid, v) for v in votes]
+        )
+    await queries.recompute_importance()
+    await queries.recompute_importance()
+    value = {str(r["id"]): r["importance"] for r in await pool.fetch("SELECT id, importance FROM memories")}
+    assert value[good] - value[bad] == pytest.approx(0.2 * 5 / 6, abs=1e-3)
+
+
+async def test_tier_rules_agree_with_each_other(pool):
+    outdated, hot, message = await _store("abgelaufen"), await _store("gelesen", 1), await _store("Post", 2)
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    await pool.execute("UPDATE memories SET valid_to = $1, last_accessed_at = now() WHERE id = $2::uuid", past, outdated)
+    await pool.execute("UPDATE memories SET last_accessed_at = now() WHERE id = $1::uuid", hot)
+    await pool.execute(
+        "UPDATE memories SET category = 'agent-comm', tier = 3, last_accessed_at = now() WHERE id = $1::uuid", message
+    )
+    first = await queries.auto_tier_memories()
+    tiers = {str(r["id"]): r["tier"] for r in await pool.fetch("SELECT id, tier FROM memories")}
+    assert tiers == {outdated: 3, hot: 1, message: 3}
+    assert first["left_over"] == 0
+    second = await queries.auto_tier_memories()
+    assert not any(second.values())
+
+
+async def test_reinforcement_reads_the_search_log(pool):
+    mid = await _store("oft gefunden")
+    await pool.execute("UPDATE memories SET stability = 0.5")
+    await pool.execute(
+        "INSERT INTO search_traces (trace_id, query, top_ids, quality_tier, result_count)"
+        " VALUES (uuidv7(), 'q', ARRAY[$1::uuid], 'A', 1)",
+        mid,
+    )
+    assert await queries.reinforce_stability_from_traces() == 1
+    assert await pool.fetchval("SELECT stability FROM memories") == pytest.approx(0.55)
+    assert await queries.decay_stability() == 0

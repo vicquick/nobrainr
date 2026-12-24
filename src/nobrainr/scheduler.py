@@ -129,7 +129,7 @@ def _monitoring_enabled() -> bool:
 JOB_REGISTRY: tuple[JobSpec, ...] = (
     # ── SQL maintenance & eval jobs ─────────────────────────────────────────
     JobSpec("maintenance", "sql", lambda: settings.maintenance_interval_hours, "scheduler._job_maintenance", initial_delay=60),
-    JobSpec("feedback_integration", "sql", lambda: settings.feedback_interval_hours, "scheduler._job_feedback_integration", initial_delay=120),
+    JobSpec("trust_recompute", "sql", 6.0, "scheduler._job_trust_recompute", initial_delay=1800),
     JobSpec("memory_decay", "sql", lambda: settings.decay_interval_hours, "memory_decay", initial_delay=300),
     JobSpec("chatgpt_quality_archive", "sql", 24.0, "chatgpt_quality_archive", initial_delay=INITIAL_DELAY_SECONDS),
     JobSpec("auto_tier", "sql", 6.0, "scheduler._job_auto_tier", initial_delay=600),
@@ -723,13 +723,9 @@ class Scheduler:
         }
 
     @staticmethod
-    async def _job_feedback_integration() -> dict:
-        """Adjust importance based on memory_outcomes feedback."""
-        updated = await queries.integrate_feedback_scores()
-        return {
-            "feedback_adjusted": updated,
-            "ran_at": datetime.now().isoformat(),
-        }
+    async def _job_trust_recompute() -> dict:
+        """Refresh trust scores in small batches."""
+        return {"updated": await queries.recompute_trust(), "ran_at": datetime.now().isoformat()}
 
     @staticmethod
     async def _job_retrieval_eval() -> dict:

@@ -1743,10 +1743,8 @@ async def query_memories(
 # Memory intelligence
 # ──────────────────────────────────────────────
 
-# Batch size for online maintenance UPDATEs. At 2000 rows per batch each
-# transaction holds row locks for tens of milliseconds rather than tens of
-# seconds, so concurrent access_count bumps from memory_get almost never
-# deadlock with us. See recompute_importance() / decay_stability() below.
+# Rows per transaction in _update_in_batches. Scores carry no index, so such an
+# UPDATE stays on its page (HOT) and never touches the vector indexes.
 _MAINTENANCE_BATCH_SIZE = 200
 
 
@@ -1797,6 +1795,26 @@ async def _run_with_deadlock_retry(coro_factory, *, retries: int = 4, label: str
             await asyncio.sleep(delay)
 
 
+async def _update_in_batches(sql: str, *columns: list, label: str) -> int:
+    """Run a maintenance UPDATE over many rows; returns the rows written.
+
+    ``sql`` takes one array parameter per entry of ``columns`` and gets the same
+    slice of each. Every slice is its own short transaction, so no other writer
+    waits longer than one slice.
+    """
+    written = 0
+    for start in range(0, len(columns[0]), _MAINTENANCE_BATCH_SIZE):
+        part = [c[start : start + _MAINTENANCE_BATCH_SIZE] for c in columns]
+
+        async def _apply(part=part):
+            pool = await get_pool()
+            async with pool.acquire() as conn, conn.transaction():
+                return await conn.execute(sql, *part)
+
+        written += _affected(await _run_with_deadlock_retry(_apply, label=label))
+    return written
+
+
 async def recompute_importance() -> int:
     """Recompute importance using graph-structural signals + quality score.
 
@@ -1828,6 +1846,10 @@ async def recompute_importance() -> int:
       + 20% confidence
       + 20% graph proximity (v6.6, Phase B G1)
       − up to 15% outdated-edge penalty (v6.12, Phase J)
+      ± up to 10% agent feedback. Only memories with >=5 votes and at least one
+        negative count: positive-only votes are mostly automatic. Until 2026-12-24
+        a job of its own added this to the stored value and the next run of this
+        function overwrote it.
       clamped to [0, 1] via GREATEST(0.0, LEAST(1.0, ...))
 
     v6.13 (2026-04-22): split into a read-only compute phase and a
@@ -1893,6 +1915,16 @@ async def recompute_importance() -> int:
                 SELECT em.memory_id, count(*) AS entity_count
                 FROM entity_memories em
                 GROUP BY em.memory_id
+            ),
+            feedback AS MATERIALIZED (
+                SELECT memory_id,
+                       (avg(was_useful::int)::real - 0.5) * 0.2 AS delta
+                FROM memory_outcomes
+                -- one-time backfill of 100,072 rows (note the space after the colon)
+                WHERE context IS NULL
+                   OR context NOT LIKE 'auto: matched in session transcript%'
+                GROUP BY memory_id
+                HAVING count(*) >= 5 AND count(*) FILTER (WHERE NOT was_useful) >= 1
             )
             SELECT m.id,
                    GREATEST(0.0, LEAST(1.0,
@@ -1901,12 +1933,14 @@ async def recompute_importance() -> int:
                      + (0.2 * COALESCE(m.confidence, 0.7))
                      + (0.2 * LEAST(1.0, COALESCE(mhc.hot_entity_count::real / 10.0, 0.0)))
                      - (0.15 * LEAST(1.0, COALESCE(msc.stale_entity_count::real / 5.0, 0.0)))
+                     + COALESCE(fb.delta, 0.0)
                    ))::real AS new_importance,
                    m.importance AS old_importance
             FROM memories m
             LEFT JOIN memory_entity_counts mec ON mec.memory_id = m.id
             LEFT JOIN memory_hot_counts mhc ON mhc.memory_id = m.id
             LEFT JOIN memory_stale_counts msc ON msc.memory_id = m.id
+            LEFT JOIN feedback fb ON fb.memory_id = m.id
             WHERE m.embedding IS NOT NULL
             """
         )
@@ -1922,35 +1956,18 @@ async def recompute_importance() -> int:
     if not changed:
         return 0
 
-    # Phase 2: apply in batches, each its own tiny transaction with retry.
-    total = 0
-    for i in range(0, len(changed), _MAINTENANCE_BATCH_SIZE):
-        batch = changed[i : i + _MAINTENANCE_BATCH_SIZE]
-        ids = [row[0] for row in batch]
-        imps = [row[1] for row in batch]
-
-        async def _apply_batch():
-            pool_ = await get_pool()
-            async with pool_.acquire() as conn:
-                async with conn.transaction():
-                    return await conn.execute(
-                        """
-                        UPDATE memories m
-                        SET importance = data.new_importance
-                        FROM unnest($1::uuid[], $2::real[]) AS data(id, new_importance)
-                        WHERE m.id = data.id
-                          AND m.importance IS DISTINCT FROM data.new_importance
-                        """,
-                        ids,
-                        imps,
-                    )
-
-        result = await _run_with_deadlock_retry(
-            _apply_batch, label=f"recompute_importance batch {i // _MAINTENANCE_BATCH_SIZE}"
-        )
-        total += int(result.split()[-1]) if result else 0
-
-    return total
+    return await _update_in_batches(
+        """
+        UPDATE memories m
+        SET importance = data.new_importance
+        FROM unnest($1::uuid[], $2::real[]) AS data(id, new_importance)
+        WHERE m.id = data.id
+          AND m.importance IS DISTINCT FROM data.new_importance
+        """,
+        [row[0] for row in changed],
+        [row[1] for row in changed],
+        label="recompute_importance",
+    )
 
 
 async def decay_stability() -> int:
@@ -1987,33 +2004,15 @@ async def decay_stability() -> int:
             """
         )
 
-    ids_all = [r["id"] for r in rows]
-    if not ids_all:
-        return 0
-
-    total = 0
-    for i in range(0, len(ids_all), _MAINTENANCE_BATCH_SIZE):
-        chunk = ids_all[i : i + _MAINTENANCE_BATCH_SIZE]
-
-        async def _apply_batch():
-            pool_ = await get_pool()
-            async with pool_.acquire() as conn:
-                async with conn.transaction():
-                    return await conn.execute(
-                        """
-                        UPDATE memories
-                        SET stability = GREATEST(0.1, stability * 0.95)
-                        WHERE id = ANY($1::uuid[])
-                        """,
-                        chunk,
-                    )
-
-        result = await _run_with_deadlock_retry(
-            _apply_batch, label=f"decay_stability batch {i // _MAINTENANCE_BATCH_SIZE}"
-        )
-        total += int(result.split()[-1]) if result else 0
-
-    return total
+    return await _update_in_batches(
+        """
+        UPDATE memories
+        SET stability = GREATEST(0.1, stability * 0.95)
+        WHERE id = ANY($1::uuid[])
+        """,
+        [r["id"] for r in rows],
+        label="decay_stability",
+    )
 
 
 async def normalize_categories(category_map: dict[str, str]) -> int:
@@ -2192,57 +2191,6 @@ async def store_memory_outcome(
             "created_at": row["created_at"].isoformat(),
             "traced": trace_uuid is not None,
         }
-
-
-async def integrate_feedback_scores() -> int:
-    """Adjust importance based on memory_outcomes feedback.
-
-    Only trust feedback that shows variance. The pre-2026-04-09 version would
-    UP-rank any memory with 2+ positive votes — which meant our 88K
-    auto-generated "was_useful=true" records silently inflated importance
-    on every memory the agent touched, without real signal.
-
-    Rule: a memory must have >=5 feedback events AND at least one
-    negative vote before the importance adjustment fires. This way the
-    only memories that move are those the agent has actually disagreed
-    with — which is where the signal actually is.
-
-    Historical filter (2026-05-05): exclude the 100,072 one-time backfill
-    rows with context='auto: matched in session transcript' (note the space
-    after the colon — distinct from real auto-negative context like
-    'auto:low_recall' which has no space). Those rows were a session-import
-    artifact and would skew positive_ratio toward 1.0 even when a memory
-    starts collecting real negative signal.
-    """
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        result = await conn.execute(
-            """
-            UPDATE memories m
-            SET importance = LEAST(1.0, GREATEST(0.0,
-                m.importance + (
-                    CASE
-                        WHEN fb.positive_ratio >= 0.5 THEN LEAST(0.1, (fb.positive_ratio - 0.5) * 0.2)
-                        ELSE GREATEST(-0.1, (fb.positive_ratio - 0.5) * 0.2)
-                    END
-                )
-            ))
-            FROM (
-                SELECT memory_id,
-                       COUNT(*) AS total,
-                       COUNT(*) FILTER (WHERE was_useful) ::real / COUNT(*) AS positive_ratio,
-                       COUNT(*) FILTER (WHERE NOT was_useful) AS neg_count
-                FROM memory_outcomes
-                WHERE context IS NULL
-                   OR context NOT LIKE 'auto: matched in session transcript%'
-                GROUP BY memory_id
-                HAVING COUNT(*) >= 5
-                   AND COUNT(*) FILTER (WHERE NOT was_useful) >= 1
-            ) fb
-            WHERE m.id = fb.memory_id
-            """
-        )
-        return int(result.split()[-1]) if result else 0
 
 
 async def log_agent_event(
@@ -5169,7 +5117,7 @@ async def set_memory_tier(memory_id: str, tier: int) -> dict | None:
 TIER_BATCH = 5
 TIER_RUN_SECONDS = 1800  # per run, over all rules; the next run finds the rest
 
-# recompute_memory_tiers() demotes these rows, so promoting them only burns writes.
+# The 'outdated' rule below demotes these rows, so promoting them only burns writes.
 _TIER_PROMOTABLE = """
               AND category IS DISTINCT FROM '_archived'
               AND superseded_by IS NULL
@@ -5234,8 +5182,8 @@ async def auto_tier_memories() -> dict:
     self-reinforcing (6.5K rows drifted this way by 2026-08-11). Un-archiving
     is a deliberate act (restore a real category), never an access side effect.
 
-    Promotions also skip whatever recompute_memory_tiers() (superseded, expired
-    or trust_score < 0.30) and the agent-comm rule below would demote again:
+    Promotions also skip whatever the outdated rule (superseded, expired or
+    trust_score < 0.30) and the agent-comm rule below would demote again:
     about 3000 rows went up and down every 6 hours that way.
 
     tier is part of a partial HNSW index, so each changed row is a new entry in
@@ -5283,6 +5231,13 @@ async def auto_tier_memories() -> dict:
             "recovered_from_cold",
             2,
             f"tier = 3 AND last_accessed_at > now() - interval '7 days' {_TIER_PROMOTABLE} {keep_message_cold}",
+            (),
+        ),
+        # Superseded, expired or distrusted: search skips most of these anyway
+        (
+            "outdated",
+            3,
+            "tier IN (1, 2) AND (superseded_by IS NOT NULL OR valid_to < now() OR trust_score < 0.30)",
             (),
         ),
         # Alignment sweep: archived label always implies cold tier
@@ -5484,27 +5439,64 @@ async def reinforce_stability_from_traces(hours: int = 24) -> int:
     """
     pool = await get_pool()
     async with pool.acquire() as conn:
-        n = await conn.fetchval(
+        rows = await conn.fetch(
             """
-            WITH used AS (
-                SELECT DISTINCT unnest(top_ids[1:5]) AS mid
-                FROM search_traces
-                WHERE created_at > now() - make_interval(hours => $1)
-                  AND quality_tier IN ('A', 'B')
-                  AND result_count > 0
-            ),
-            upd AS (
-                UPDATE memories m
-                SET stability = LEAST(1.0, COALESCE(m.stability, 0.5) + 0.05)
-                FROM used u
-                WHERE m.id = u.mid
-                RETURNING m.id
-            )
-            SELECT count(*) FROM upd
+            SELECT DISTINCT unnest(top_ids[1:5]) AS id
+            FROM search_traces
+            WHERE created_at > now() - make_interval(hours => $1)
+              AND quality_tier IN ('A', 'B')
+              AND result_count > 0
+            ORDER BY id
             """,
             hours,
         )
-    return int(n or 0)
+    return await _update_in_batches(
+        """
+        UPDATE memories
+        SET stability = LEAST(1.0, COALESCE(stability, 0.5) + 0.05)
+        WHERE id = ANY($1::uuid[]) AND stability IS DISTINCT FROM 1.0
+        """,
+        [r["id"] for r in rows],
+        label="reinforce_stability",
+    )
+
+
+# Each run also refreshes one of this many equal shares of the table: 7 days at 4 runs a day.
+TRUST_SHARES = 28
+
+
+async def recompute_trust() -> int:
+    """Bring trust_score up to date; returns the rows whose value changed.
+
+    Rows whose inputs changed since the last run come at once, all others in
+    turn within a week. Replaces a nightly transaction over 60,000 rows that
+    only ran on an idle host and left 19 % of the scores out of date.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id FROM memories
+            WHERE trust_score IS NULL
+               OR updated_at > now() - interval '7 hours'
+               OR valid_to BETWEEN now() - interval '7 hours' AND now()
+               OR id IN (SELECT memory_id FROM memory_outcomes WHERE created_at > now() - interval '7 hours')
+               OR abs(hashtext(id::text)::bigint) % $1
+                  = floor(extract(epoch FROM now()) / 21600)::bigint % $1
+            """,
+            TRUST_SHARES,
+        )
+    return await _update_in_batches(
+        """
+        UPDATE memories m
+        SET trust_score = due.score
+        FROM (SELECT id, compute_trust_score(id) AS score FROM unnest($1::uuid[]) AS id) due
+        WHERE m.id = due.id
+          AND (m.trust_score IS NULL OR abs(m.trust_score - due.score) > 0.005)
+        """,
+        [r["id"] for r in rows],
+        label="recompute_trust",
+    )
 
 
 async def supersede_memory(old_id: str, new_id: str, *, reason: str | None = None) -> bool:
@@ -5584,7 +5576,6 @@ async def expire_code_symbols(memory_ids: list[str], *, reason: str = "code_inde
         return int(result.split()[-1])
     except (ValueError, IndexError):
         return 0
-
 
 # ──────────────────────────────────────────────
 # Agent presence & meetings — owned by nobrainr.services.comms (re-exported for compat)

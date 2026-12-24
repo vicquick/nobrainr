@@ -865,7 +865,6 @@ async def api_scheduler(request: Request) -> JSONResponse:
         "scheduler_enabled": settings.scheduler_enabled,
         "llm_jobs_paused": scheduler._llm_jobs_paused,
         "maintenance_interval_hours": settings.maintenance_interval_hours,
-        "feedback_interval_hours": settings.feedback_interval_hours,
         "jobs": jobs,
         "feedback": feedback,
         "recent_events": mapped_events,

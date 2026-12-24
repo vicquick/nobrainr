@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+from pathlib import Path
 
 import asyncpg
 
@@ -694,9 +695,14 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- updated_at means "what this memory says or how it is judged changed". Scores, reads
+-- and tiers are rewritten by jobs all day: they made 81,574 of 289,000 rows look
+-- fresh on 2026-12-24 and put old rows first wherever updated_at sorts.
 DROP TRIGGER IF EXISTS trg_memories_updated_at ON memories;
 CREATE TRIGGER trg_memories_updated_at
-    BEFORE UPDATE ON memories
+    BEFORE UPDATE OF content, summary, tags, category, confidence, metadata, source_ref,
+        claim_kind, superseded_by, contradicted_by, valid_to, verified_at,
+        external_verdict ON memories
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 DROP TRIGGER IF EXISTS trg_entities_updated_at ON entities;
@@ -1221,6 +1227,15 @@ CREATE TABLE IF NOT EXISTS community_summaries (
 );
 """
 
+
+# Trust, verification and upstream-watch objects. They grew in the live database and
+# were added here on 2026-12-24, so an empty Postgres now gets everything the code uses.
+SCHEMA_SQL += (
+    Path(__file__).with_name("schema_live_objects.sql")
+    .read_text(encoding="utf-8")
+    .replace("vec(1024)", f"vec({settings.embedding_dimensions})")
+    .replace("vector(1024)", f"vector({settings.embedding_dimensions})")
+)
 
 SCHEMA_DIGEST = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
 
