@@ -68,7 +68,6 @@ ALTER TABLE memories ADD COLUMN IF NOT EXISTS quality_self_containment smallint;
 
 -- v4: Embedding versioning — track which model generated each embedding
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
-ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
 
 -- v5: Memory tiering (0=pinned, 1=hot, 2=standard, 3=cold)
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS tier smallint DEFAULT 2;
@@ -250,6 +249,7 @@ CREATE TABLE IF NOT EXISTS entities (
     created_at      timestamptz DEFAULT now(),
     updated_at      timestamptz DEFAULT now()
 );
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding_model text DEFAULT '{settings.embedding_model}';
 
 -- Columns written by the graph jobs (recompute_specificity, communities). Added here, once
 -- at start, never by the jobs: ADD COLUMN IF NOT EXISTS locks the whole table even when
