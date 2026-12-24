@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+from pathlib import Path
 
 import asyncpg
 
@@ -694,11 +695,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_memories_updated_at ON memories;
-CREATE TRIGGER trg_memories_updated_at
-    BEFORE UPDATE ON memories
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at();
-
 DROP TRIGGER IF EXISTS trg_entities_updated_at ON entities;
 CREATE TRIGGER trg_entities_updated_at
     BEFORE UPDATE ON entities
@@ -1221,6 +1217,15 @@ CREATE TABLE IF NOT EXISTS community_summaries (
 );
 """
 
+
+# Trust, verification and upstream-watch objects. They grew in the live database and
+# were added here on 2026-12-24, so an empty Postgres now gets everything the code uses.
+SCHEMA_SQL += (
+    Path(__file__).with_name("schema_live_objects.sql")
+    .read_text(encoding="utf-8")
+    .replace("vec(1024)", f"vec({settings.embedding_dimensions})")
+    .replace("vector(1024)", f"vector({settings.embedding_dimensions})")
+)
 
 SCHEMA_DIGEST = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
 

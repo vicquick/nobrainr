@@ -197,11 +197,6 @@ class Settings(BaseSettings):
     # by group/others — anything else is "no pause" plus a warning.
     llm_pause_path: str = "/gpu-steuer/nobrainr-llm-pause.until"
     llm_pause_max_h: float = 12.0
-    # Agent messages (msg_send) wait at most this long for their embedding; past
-    # it the row is stored without a vector and memory_embedding_backfill embeds
-    # it later. 12.12.2026: CPU embedder starved under CI load, every send hung
-    # 60-400 s. 0 disables the budget (old behaviour: wait however long).
-    msg_embed_budget_s: float = 3.0
     memory_embedding_backfill_batch: int = 50
     # Spread the parked backlog after the pause instead of releasing every
     # call in the same second.
@@ -350,6 +345,20 @@ class Settings(BaseSettings):
     # CPU work was spent anyway. On GPU 50 docs took 0.87s (2026-07-05) —
     # raise to 50 via NOBRAINR_RERANKER_MAX_CANDIDATES if it moves back.
     reranker_max_candidates: int = 8
+    # Share of cosine similarity in the hybrid order (queries._with_similarity).
+    # 458 test questions without reranker, 2026-12-24: 0 -> MRR 0.364, 0.08-0.16 ->
+    # 0.44 with the same or better recall; confirmed on held-out halves.
+    fusion_similarity_weight: float = 0.1
+    # At most this many rows of one source compete for the first places; 0 = off.
+    # Off on purpose: on the same questions 1 lost 43 more answers (177 -> 220
+    # without any hit), 3 still lost 16. Here siblings carry different facts.
+    search_max_per_source: int = 0
+    # Alert the named agents when the eval falls by more than this (absolute),
+    # or when more than this share of the day's searches ran without reranker.
+    quality_alert_drop: float = 0.05
+    quality_alert_fallback_share: float = 0.5
+    quality_alert_min_searches: int = 20
+    quality_alert_recipients: list[str] = ["bimavo-vpsfixer"]
     # RRF candidate pool: how many DB results to retrieve per branch before
     # fusion. 6× gives 300 candidates for limit=50 — ample diversity for RRF
     # without forcing the HNSW index to traverse thousands of nodes.
@@ -465,7 +474,6 @@ class Settings(BaseSettings):
     scheduler_llm_concurrency: int = 5  # max concurrent LLM jobs (leave slots for live requests)
     scheduler_inter_request_delay: float = 1.0  # seconds between LLM calls in batch jobs
     maintenance_interval_hours: float = 6.0
-    feedback_interval_hours: float = 12.0
 
     # Machine identifier for scheduler-created memories (defaults to hostname)
     source_machine: str = ""

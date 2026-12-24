@@ -126,7 +126,8 @@ async def test_add_tags_appends_in_sql_against_the_current_row():
     with patch.object(queries, "get_pool", AsyncMock(return_value=_Pool(verbindung))):
         await queries.update_memory(
             "00000000-0000-0000-0000-000000000001", add_tags=["read:bimavo-cto"])
-    (sql, params), = verbindung.aufrufe
+    # No row changed here, so the current one is read afterwards.
+    sql, params = verbindung.aufrufe[0]
     assert "tags = COALESCE(tags, '{}') || ARRAY(SELECT DISTINCT t FROM unnest($1::text[]) t" in sql
     assert "WHERE t <> ALL(COALESCE(tags, '{}'))" in sql
     assert "read:bimavo-cto" in params[0]

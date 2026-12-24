@@ -98,7 +98,7 @@ mcp = FastMCP(
         "`memory_feedback(memory_id, was_useful=True, query_trace_id=<from result>, "
         "result_rank=<from result>, query_text=<from result>)`. Negative feedback is equally "
         "valuable — if a result was irrelevant, set `was_useful=False` with the same trace fields. "
-        "integrate_feedback_scores only adjusts importance when it sees ≥5 events with ≥1 negative, "
+        "importance only reacts when a memory has ≥5 events with ≥1 negative, "
         "so silent positive-only loops no longer inflate scores.\n\n"
         "## Best practices\n"
         "- Always tag memories well so they can be found later.\n"
@@ -1522,7 +1522,7 @@ async def memory_feedback(
         memory_id: The UUID of the memory to give feedback on.
         was_useful: True if the memory was helpful, False if not. Negative
             feedback is especially valuable — it's the only signal that moves
-            importance scoring (see integrate_feedback_scores).
+            importance scoring (see queries.recompute_importance).
         context: Optional context about how/why it was or wasn't useful.
         query_trace_id: UUID from `search_trace_id` on the memory_search result.
             Optional — omit for manual/dashboard feedback with no search context.
@@ -2614,16 +2614,11 @@ async def distill_search(
         category: Filter by category.
     """
     from nobrainr.services.distill import distill_memories
+    from nobrainr.services.retrieval import knowledge_hits
 
-    embedding = await embed_text(query)
-    results = await queries.search_memories(
-        embedding=embedding,
-        text_query=query,
-        limit=limit,
-        threshold=threshold,
-        tags=tags,
-        category=category,
-    )
+    results = (await knowledge_hits(
+        query, limit=limit, threshold=threshold, tags=tags, category=category,
+    ))[:limit]
 
     distill_q = question or query
     result = await distill_memories(results, distill_q)

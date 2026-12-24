@@ -28,6 +28,12 @@ _VEC = f"vector({_cfg.embedding_dimensions})"
 # Memory CRUD
 # ──────────────────────────────────────────────
 
+# extraction_status of rows that are kept and found by tag, id and words, but are
+# not knowledge: no vector, no facts, no entities, no scoring. Agent messages were
+# 30 % of memories and 40 % of memory_facts before this existed (2026-12-24).
+RECORD_ONLY = "record-only"
+
+
 async def store_memory(
     content: str,
     embedding: list[float] | None,
@@ -44,6 +50,7 @@ async def store_memory(
     event_ts: "datetime | None" = None,
     skip_if_duplicate: bool = False,
     project_id: str | None = None,
+    record_only: bool = False,
 ) -> dict:
     """Insert a new memory row.
 
@@ -105,9 +112,10 @@ async def store_memory(
             """
             INSERT INTO memories (content, summary, embedding, source_type, source_machine,
                                   source_ref, tags, category, confidence, metadata,
-                                  embedding_model, fts_context, created_at, quality_score, project_id)
+                                  embedding_model, fts_context, created_at, quality_score, project_id,
+                                  tier, extraction_status)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, COALESCE($13, now()), $14,
-                    $15::uuid)
+                    $15::uuid, $16, $17)
             RETURNING id, created_at
             """,
             content,
@@ -125,6 +133,8 @@ async def store_memory(
             event_ts,
             heuristic_score,
             project_id,
+            3 if record_only else 2,
+            RECORD_ONLY if record_only else None,
         )
         result = {"id": str(row["id"]), "created_at": row["created_at"].isoformat()}
         publish("memory_created", {"id": result["id"]})
@@ -229,6 +239,37 @@ def default_exclude_categories(
     if not excluded or category or asks_for_messages(category, tags):
         return None
     return excluded
+
+
+def _with_similarity(
+    rrf: dict[str, float], rows: dict, branches: dict[str, list[dict]], weight: float,
+) -> dict[str, float]:
+    """Order for fused hits: rank fusion plus ``weight`` times cosine similarity.
+
+    Ranks alone throw away how close a hit is. Literal matches (branch ``id``)
+    count as fully similar, rows without a vector as average, so neither falls
+    behind rows that merely resemble the query.
+    """
+    known = {r: float(rows[r]["similarity"]) for r in rrf if rows[r].get("similarity") is not None}
+    average = sum(known.values()) / len(known) if known else 0.0
+    return {
+        r: score + weight * (1.0 if any(b["branch"] == "id" for b in branches.get(r, ())) else known.get(r, average))
+        for r, score in rrf.items()
+    }
+
+
+def _drop_weak(results: list[dict]) -> list[dict]:
+    """Drop hits below half of the best similarity. Rows without a vector
+    (RECORD_ONLY, or not embedded yet) were found by their words and stay."""
+    floor = max((float(r["similarity"]) for r in results if r.get("similarity") is not None), default=0.0) * 0.5
+    kept = []
+    for r in results:
+        if r.get("similarity") is None:
+            r["similarity"] = 0.0
+        elif float(r["similarity"]) < floor:
+            continue
+        kept.append(r)
+    return kept
 
 
 async def search_memories(
@@ -351,7 +392,7 @@ async def search_memories(
                 ORDER BY embedding::{_HV} <=> $1::{_HV}
                 LIMIT {overfetch}
             )
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    1 - (embedding <=> $1::{_VEC}) AS similarity,
@@ -364,12 +405,7 @@ async def search_memories(
         )
         results = [_row_to_dict(row) for row in rows]
 
-        # Dynamic recall thresholding: drop results below 50% of top score
-        if results:
-            top_sim = max(float(r.get("similarity", 0)) for r in results)
-            if top_sim > 0:
-                dynamic_floor = top_sim * 0.5
-                results = [r for r in results if float(r.get("similarity", 0)) >= dynamic_floor]
+        results = _drop_weak(results)
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
@@ -480,7 +516,7 @@ async def fts_memories(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score,
                    verified_at, superseded_by, claim_kind,
@@ -555,7 +591,7 @@ async def _hybrid_search_rrf(
                 ORDER BY embedding::{_HV} <=> $1::{_HV}
                 LIMIT {inner_overfetch}
             )
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    1 - (embedding <=> $1::{_VEC}) AS similarity,
@@ -580,7 +616,7 @@ async def _hybrid_search_rrf(
         )
         fts_rows = await conn.fetch(
             f"""
-            SELECT id, content, summary, source_type, source_machine, tags, category,
+            SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                    ts_rank(
@@ -621,7 +657,7 @@ async def _hybrid_search_rrf(
                 project_ids=project_ids,
             )
             id_sql = f"""
-                SELECT id, content, summary, source_type, source_machine, tags, category,
+                SELECT id, content, summary, source_type, source_machine, source_ref, tags, category,
                        confidence, metadata, created_at, updated_at, importance, stability,
                        access_count, last_accessed_at, quality_score, embedding_model, tier, trust_score, verified_at, superseded_by, claim_kind,
                        1.0::real AS literal_score
@@ -756,7 +792,7 @@ async def _hybrid_search_rrf(
                         SELECT (e.id)::uuid AS id, e.weight
                           FROM unnest($1::uuid[], $2::float8[]) AS e(id, weight)
                     )
-                    SELECT m.id, m.content, m.summary, m.source_type, m.source_machine,
+                    SELECT m.id, m.content, m.summary, m.source_type, m.source_machine, m.source_ref,
                            m.tags, m.category, m.confidence, m.metadata,
                            m.created_at, m.updated_at, m.importance, m.stability,
                            m.access_count, m.last_accessed_at, m.quality_score,
@@ -811,7 +847,7 @@ async def _hybrid_search_rrf(
                     ),
                     member_memories AS (
                         SELECT DISTINCT ON (m.id)
-                               m.id, m.content, m.summary, m.source_type, m.source_machine,
+                               m.id, m.content, m.summary, m.source_type, m.source_machine, m.source_ref,
                                m.tags, m.category, m.confidence, m.metadata,
                                m.created_at, m.updated_at, m.importance, m.stability,
                                m.access_count, m.last_accessed_at, m.quality_score,
@@ -907,11 +943,8 @@ async def _hybrid_search_rrf(
                 ts = None
             return float(ts) if ts is not None else 0.5
 
-        all_sorted = sorted(
-            rrf_scores,
-            key=lambda r: (rrf_scores[r], _trust_of(r)),
-            reverse=True,
-        )
+        fused = _with_similarity(rrf_scores, rows_by_id, matched_branches, _cfg.fusion_similarity_weight)
+        all_sorted = sorted(rrf_scores, key=lambda r: (fused[r], _trust_of(r)), reverse=True)
 
         # Source diversity cap: no single source_type > 50% of results.
         # Without this, chatgpt (73.6% of corpus) dominates every query
@@ -947,12 +980,7 @@ async def _hybrid_search_rrf(
             d["matched_branches"] = matched_branches.get(rid, [])
             results.append(d)
 
-        # Dynamic recall thresholding: drop results below 50% of top score
-        if results:
-            top_sim = max(float(r.get("similarity", 0)) for r in results)
-            if top_sim > 0:
-                dynamic_floor = top_sim * 0.5
-                results = [r for r in results if float(r.get("similarity", 0)) >= dynamic_floor]
+        results = _drop_weak(results)
 
         if results:
             result_ids = [UUID(r["id"]) for r in results]
@@ -1317,6 +1345,10 @@ async def update_memory(
         return await get_memory(memory_id)
 
     params.append(UUID(memory_id))
+    # Marking a message read twice must not rewrite the row: tags are indexed,
+    # so each write touches every index and queues behind other readers.
+    only_tags_added = len(sets) == 1 and bool(add_tags) and tags is None
+    unless_present = " AND NOT (COALESCE(tags, '{}') @> $1::text[])" if only_tags_added else ""
     set_clause = ", ".join(sets)
 
     async with pool.acquire() as conn:
@@ -1331,7 +1363,7 @@ async def update_memory(
             row = await conn.fetchrow(
                 f"""
                 UPDATE memories SET {set_clause}
-                WHERE id = ${idx}
+                WHERE id = ${idx}{unless_present}
                 RETURNING id, content, summary, source_type, source_machine,
                           tags, category, confidence, metadata, created_at, updated_at
                 """,
@@ -1340,6 +1372,8 @@ async def update_memory(
         result = _row_to_dict(row) if row else None
         if result:
             publish("memory_updated", {"id": memory_id})
+        elif only_tags_added:
+            return await get_memory(memory_id)
         return result
 
 
@@ -1487,68 +1521,6 @@ async def delete_memory(
 # ──────────────────────────────────────────────
 # Memory versioning (audit trail / time machine)
 # ──────────────────────────────────────────────
-
-async def record_memory_version(
-    memory_id: str,
-    change_type: str,
-    *,
-    change_reason: str | None = None,
-    changed_by: str | None = None,
-    source_memory_id: str | None = None,
-    similarity_score: float | None = None,
-    old_snapshot: dict | None = None,
-) -> int | None:
-    """Snapshot a memory's current state as a version record.
-
-    Call this BEFORE mutating the memory. For 'created' events, pass the
-    new content as old_snapshot since the memory doesn't exist yet.
-
-    Returns the version number, or None if the memory wasn't found.
-    """
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        # Get current state (or use provided snapshot for creation)
-        if old_snapshot is not None:
-            mem = old_snapshot
-        else:
-            row = await conn.fetchrow(
-                "SELECT content, summary, tags, category, confidence, metadata "
-                "FROM memories WHERE id = $1",
-                UUID(memory_id),
-            )
-            if not row:
-                return None
-            mem = dict(row)
-
-        # Next version number
-        max_ver = await conn.fetchval(
-            "SELECT COALESCE(MAX(version), -1) FROM memory_versions WHERE memory_id = $1",
-            UUID(memory_id),
-        )
-        version = max_ver + 1
-
-        await conn.execute(
-            """INSERT INTO memory_versions
-               (memory_id, version, content, summary, tags, category, confidence,
-                metadata, change_type, change_reason, changed_by,
-                source_memory_id, similarity_score)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)""",
-            UUID(memory_id),
-            version,
-            mem.get("content", ""),
-            mem.get("summary"),
-            mem.get("tags") or [],
-            mem.get("category"),
-            mem.get("confidence"),
-            json.dumps(mem.get("metadata") or {}),
-            change_type,
-            change_reason,
-            changed_by,
-            UUID(source_memory_id) if source_memory_id else None,
-            similarity_score,
-        )
-        return version
-
 
 async def get_memory_history(memory_id: str) -> list[dict]:
     """Get full version history for a memory, newest first."""
@@ -1709,16 +1681,26 @@ async def query_memories(
     params.extend([limit, offset])
     where = " AND ".join(conditions)
 
+    # Unread mail: the planner walks created_at backwards and passes every read
+    # row until LIMIT is full (>30 s for a mailbox with 11,700 read messages,
+    # 24.12.2026). Collecting the matches through the tag index first takes
+    # well under a second there.
+    hits, page = "", f"LIMIT ${idx} OFFSET ${idx + 1}"
+    if tags and exclude_tags:
+        hits = f"WITH hits AS MATERIALIZED (SELECT id, created_at FROM memories WHERE {where})"
+        where, page = f"id IN (SELECT id FROM hits ORDER BY created_at DESC, id {page})", ""
+
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
+            {hits}
             SELECT id, content, summary, source_type, source_machine, tags, category,
                    confidence, metadata, created_at, updated_at, importance, stability,
                    quality_score
             FROM memories
             WHERE {where}
             ORDER BY created_at DESC
-            LIMIT ${idx} OFFSET ${idx + 1}
+            {page}
             """,
             *params,
         )
@@ -1729,10 +1711,8 @@ async def query_memories(
 # Memory intelligence
 # ──────────────────────────────────────────────
 
-# Batch size for online maintenance UPDATEs. At 2000 rows per batch each
-# transaction holds row locks for tens of milliseconds rather than tens of
-# seconds, so concurrent access_count bumps from memory_get almost never
-# deadlock with us. See recompute_importance() / decay_stability() below.
+# Rows per transaction in _update_in_batches. Scores carry no index, so such an
+# UPDATE stays on its page (HOT) and never touches the vector indexes.
 _MAINTENANCE_BATCH_SIZE = 200
 
 
@@ -1783,6 +1763,26 @@ async def _run_with_deadlock_retry(coro_factory, *, retries: int = 4, label: str
             await asyncio.sleep(delay)
 
 
+async def _update_in_batches(sql: str, *columns: list, label: str) -> int:
+    """Run a maintenance UPDATE over many rows; returns the rows written.
+
+    ``sql`` takes one array parameter per entry of ``columns`` and gets the same
+    slice of each. Every slice is its own short transaction, so no other writer
+    waits longer than one slice.
+    """
+    written = 0
+    for start in range(0, len(columns[0]), _MAINTENANCE_BATCH_SIZE):
+        part = [c[start : start + _MAINTENANCE_BATCH_SIZE] for c in columns]
+
+        async def _apply(part=part):
+            pool = await get_pool()
+            async with pool.acquire() as conn, conn.transaction():
+                return await conn.execute(sql, *part)
+
+        written += _affected(await _run_with_deadlock_retry(_apply, label=label))
+    return written
+
+
 async def recompute_importance() -> int:
     """Recompute importance using graph-structural signals + quality score.
 
@@ -1814,6 +1814,10 @@ async def recompute_importance() -> int:
       + 20% confidence
       + 20% graph proximity (v6.6, Phase B G1)
       − up to 15% outdated-edge penalty (v6.12, Phase J)
+      ± up to 10% agent feedback. Only memories with >=5 votes and at least one
+        negative count: positive-only votes are mostly automatic. Until 2026-12-24
+        a job of its own added this to the stored value and the next run of this
+        function overwrote it.
       clamped to [0, 1] via GREATEST(0.0, LEAST(1.0, ...))
 
     v6.13 (2026-04-22): split into a read-only compute phase and a
@@ -1879,6 +1883,16 @@ async def recompute_importance() -> int:
                 SELECT em.memory_id, count(*) AS entity_count
                 FROM entity_memories em
                 GROUP BY em.memory_id
+            ),
+            feedback AS MATERIALIZED (
+                SELECT memory_id,
+                       (avg(was_useful::int)::real - 0.5) * 0.2 AS delta
+                FROM memory_outcomes
+                -- one-time backfill of 100,072 rows (note the space after the colon)
+                WHERE context IS NULL
+                   OR context NOT LIKE 'auto: matched in session transcript%'
+                GROUP BY memory_id
+                HAVING count(*) >= 5 AND count(*) FILTER (WHERE NOT was_useful) >= 1
             )
             SELECT m.id,
                    GREATEST(0.0, LEAST(1.0,
@@ -1887,12 +1901,14 @@ async def recompute_importance() -> int:
                      + (0.2 * COALESCE(m.confidence, 0.7))
                      + (0.2 * LEAST(1.0, COALESCE(mhc.hot_entity_count::real / 10.0, 0.0)))
                      - (0.15 * LEAST(1.0, COALESCE(msc.stale_entity_count::real / 5.0, 0.0)))
+                     + COALESCE(fb.delta, 0.0)
                    ))::real AS new_importance,
                    m.importance AS old_importance
             FROM memories m
             LEFT JOIN memory_entity_counts mec ON mec.memory_id = m.id
             LEFT JOIN memory_hot_counts mhc ON mhc.memory_id = m.id
             LEFT JOIN memory_stale_counts msc ON msc.memory_id = m.id
+            LEFT JOIN feedback fb ON fb.memory_id = m.id
             WHERE m.embedding IS NOT NULL
             """
         )
@@ -1908,35 +1924,18 @@ async def recompute_importance() -> int:
     if not changed:
         return 0
 
-    # Phase 2: apply in batches, each its own tiny transaction with retry.
-    total = 0
-    for i in range(0, len(changed), _MAINTENANCE_BATCH_SIZE):
-        batch = changed[i : i + _MAINTENANCE_BATCH_SIZE]
-        ids = [row[0] for row in batch]
-        imps = [row[1] for row in batch]
-
-        async def _apply_batch():
-            pool_ = await get_pool()
-            async with pool_.acquire() as conn:
-                async with conn.transaction():
-                    return await conn.execute(
-                        """
-                        UPDATE memories m
-                        SET importance = data.new_importance
-                        FROM unnest($1::uuid[], $2::real[]) AS data(id, new_importance)
-                        WHERE m.id = data.id
-                          AND m.importance IS DISTINCT FROM data.new_importance
-                        """,
-                        ids,
-                        imps,
-                    )
-
-        result = await _run_with_deadlock_retry(
-            _apply_batch, label=f"recompute_importance batch {i // _MAINTENANCE_BATCH_SIZE}"
-        )
-        total += int(result.split()[-1]) if result else 0
-
-    return total
+    return await _update_in_batches(
+        """
+        UPDATE memories m
+        SET importance = data.new_importance
+        FROM unnest($1::uuid[], $2::real[]) AS data(id, new_importance)
+        WHERE m.id = data.id
+          AND m.importance IS DISTINCT FROM data.new_importance
+        """,
+        [row[0] for row in changed],
+        [row[1] for row in changed],
+        label="recompute_importance",
+    )
 
 
 async def decay_stability() -> int:
@@ -1973,33 +1972,15 @@ async def decay_stability() -> int:
             """
         )
 
-    ids_all = [r["id"] for r in rows]
-    if not ids_all:
-        return 0
-
-    total = 0
-    for i in range(0, len(ids_all), _MAINTENANCE_BATCH_SIZE):
-        chunk = ids_all[i : i + _MAINTENANCE_BATCH_SIZE]
-
-        async def _apply_batch():
-            pool_ = await get_pool()
-            async with pool_.acquire() as conn:
-                async with conn.transaction():
-                    return await conn.execute(
-                        """
-                        UPDATE memories
-                        SET stability = GREATEST(0.1, stability * 0.95)
-                        WHERE id = ANY($1::uuid[])
-                        """,
-                        chunk,
-                    )
-
-        result = await _run_with_deadlock_retry(
-            _apply_batch, label=f"decay_stability batch {i // _MAINTENANCE_BATCH_SIZE}"
-        )
-        total += int(result.split()[-1]) if result else 0
-
-    return total
+    return await _update_in_batches(
+        """
+        UPDATE memories
+        SET stability = GREATEST(0.1, stability * 0.95)
+        WHERE id = ANY($1::uuid[])
+        """,
+        [r["id"] for r in rows],
+        label="decay_stability",
+    )
 
 
 async def normalize_categories(category_map: dict[str, str]) -> int:
@@ -2178,57 +2159,6 @@ async def store_memory_outcome(
             "created_at": row["created_at"].isoformat(),
             "traced": trace_uuid is not None,
         }
-
-
-async def integrate_feedback_scores() -> int:
-    """Adjust importance based on memory_outcomes feedback.
-
-    Only trust feedback that shows variance. The pre-2026-04-09 version would
-    UP-rank any memory with 2+ positive votes — which meant our 88K
-    auto-generated "was_useful=true" records silently inflated importance
-    on every memory the agent touched, without real signal.
-
-    Rule: a memory must have >=5 feedback events AND at least one
-    negative vote before the importance adjustment fires. This way the
-    only memories that move are those the agent has actually disagreed
-    with — which is where the signal actually is.
-
-    Historical filter (2026-05-05): exclude the 100,072 one-time backfill
-    rows with context='auto: matched in session transcript' (note the space
-    after the colon — distinct from real auto-negative context like
-    'auto:low_recall' which has no space). Those rows were a session-import
-    artifact and would skew positive_ratio toward 1.0 even when a memory
-    starts collecting real negative signal.
-    """
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        result = await conn.execute(
-            """
-            UPDATE memories m
-            SET importance = LEAST(1.0, GREATEST(0.0,
-                m.importance + (
-                    CASE
-                        WHEN fb.positive_ratio >= 0.5 THEN LEAST(0.1, (fb.positive_ratio - 0.5) * 0.2)
-                        ELSE GREATEST(-0.1, (fb.positive_ratio - 0.5) * 0.2)
-                    END
-                )
-            ))
-            FROM (
-                SELECT memory_id,
-                       COUNT(*) AS total,
-                       COUNT(*) FILTER (WHERE was_useful) ::real / COUNT(*) AS positive_ratio,
-                       COUNT(*) FILTER (WHERE NOT was_useful) AS neg_count
-                FROM memory_outcomes
-                WHERE context IS NULL
-                   OR context NOT LIKE 'auto: matched in session transcript%'
-                GROUP BY memory_id
-                HAVING COUNT(*) >= 5
-                   AND COUNT(*) FILTER (WHERE NOT was_useful) >= 1
-            ) fb
-            WHERE m.id = fb.memory_id
-            """
-        )
-        return int(result.split()[-1]) if result else 0
 
 
 async def log_agent_event(
@@ -2628,7 +2558,7 @@ async def get_unscored_memories(limit: int = 20) -> list[dict]:
             SELECT id, content, summary, source_type, category, tags
             FROM memories
             WHERE (quality_score IS NULL OR metadata->>'quality_heuristic' = 'true')
-              AND category != '_archived'
+              AND category NOT IN ('_archived', 'agent-comm')
               AND content IS NOT NULL
               AND length(content) > 20
             -- NULL scores first (no signal at all), then heuristic-scored
@@ -4376,7 +4306,8 @@ async def get_cross_machine_clusters(limit: int = 3) -> list[dict]:
                 e.entity_type,
                 array_agg(DISTINCT m.source_machine) as machines,
                 count(DISTINCT m.source_machine) as machine_count,
-                array_agg(DISTINCT LEFT(m.content, 300)) as memory_contents
+                array_agg(DISTINCT LEFT(m.content, 300)) as memory_contents,
+                array_agg(m.id ORDER BY LEFT(m.content, 300)) as memory_ids
             FROM entities e
             JOIN entity_memories em ON em.entity_id = e.id
             JOIN memories m ON m.id = em.memory_id
@@ -5055,11 +4986,6 @@ async def get_research_candidates(
 # Interest signals (Phase 5)
 # ──────────────────────────────────────────────
 
-async def ensure_interest_signals_table() -> None:
-    """Compat no-op: ``interest_signals`` DDL is now owned by ``nobrainr.db.schema``."""
-    return None
-
-
 async def record_interest_signal(
     topic: str,
     signal_type: str,
@@ -5155,7 +5081,7 @@ async def set_memory_tier(memory_id: str, tier: int) -> dict | None:
 TIER_BATCH = 5
 TIER_RUN_SECONDS = 1800  # per run, over all rules; the next run finds the rest
 
-# recompute_memory_tiers() demotes these rows, so promoting them only burns writes.
+# The 'outdated' rule below demotes these rows, so promoting them only burns writes.
 _TIER_PROMOTABLE = """
               AND category IS DISTINCT FROM '_archived'
               AND superseded_by IS NULL
@@ -5220,8 +5146,8 @@ async def auto_tier_memories() -> dict:
     self-reinforcing (6.5K rows drifted this way by 2026-08-11). Un-archiving
     is a deliberate act (restore a real category), never an access side effect.
 
-    Promotions also skip whatever recompute_memory_tiers() (superseded, expired
-    or trust_score < 0.30) and the agent-comm rule below would demote again:
+    Promotions also skip whatever the outdated rule (superseded, expired or
+    trust_score < 0.30) and the agent-comm rule below would demote again:
     about 3000 rows went up and down every 6 hours that way.
 
     tier is part of a partial HNSW index, so each changed row is a new entry in
@@ -5234,12 +5160,9 @@ async def auto_tier_memories() -> dict:
 
     # Rules in order. The agent-comm rule runs last. Tier 0 is left alone there: a pinned
     # message was pinned on purpose. Cold messages stay in msg_inbox, by id and in any
-    # search with include_cold; only default recall drops them.
-    keep_message_cold = (
-        f"AND NOT (category IS NOT DISTINCT FROM 'agent-comm' AND created_at < now() - make_interval(days => {post_days}))"
-        if post_days > 0
-        else ""
-    )
+    # search with include_cold. New messages are stored cold (RECORD_ONLY), and reading
+    # one never makes it hot.
+    keep_message_cold = "AND category IS DISTINCT FROM 'agent-comm'"
     rules: list[tuple[str, int, str, tuple]] = [
         ("promoted_to_0", 0, f"tier > 0 AND importance >= 0.9 AND access_count >= 10 {_TIER_PROMOTABLE}", ()),
         (
@@ -5272,6 +5195,13 @@ async def auto_tier_memories() -> dict:
             "recovered_from_cold",
             2,
             f"tier = 3 AND last_accessed_at > now() - interval '7 days' {_TIER_PROMOTABLE} {keep_message_cold}",
+            (),
+        ),
+        # Superseded, expired or distrusted: search skips most of these anyway
+        (
+            "outdated",
+            3,
+            "tier IN (1, 2) AND (superseded_by IS NOT NULL OR valid_to < now() OR trust_score < 0.30)",
             (),
         ),
         # Alignment sweep: archived label always implies cold tier
@@ -5452,15 +5382,6 @@ def _affected(result: str) -> int:
     return int(parts[-1]) if parts else 0
 
 
-async def get_extraction_pending_count() -> int:
-    """Fast count of memories awaiting entity extraction."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        return await conn.fetchval(
-            "SELECT count(*) FROM memories WHERE extraction_status IS NULL OR extraction_status = 'failed'"
-        )
-
-
 async def reinforce_stability_from_traces(hours: int = 24) -> int:
     """Verify-through-use (L1, 2026-07-09): retrieval reinforces stability.
 
@@ -5473,27 +5394,64 @@ async def reinforce_stability_from_traces(hours: int = 24) -> int:
     """
     pool = await get_pool()
     async with pool.acquire() as conn:
-        n = await conn.fetchval(
+        rows = await conn.fetch(
             """
-            WITH used AS (
-                SELECT DISTINCT unnest(top_ids[1:5]) AS mid
-                FROM search_traces
-                WHERE created_at > now() - make_interval(hours => $1)
-                  AND quality_tier IN ('A', 'B')
-                  AND result_count > 0
-            ),
-            upd AS (
-                UPDATE memories m
-                SET stability = LEAST(1.0, COALESCE(m.stability, 0.5) + 0.05)
-                FROM used u
-                WHERE m.id = u.mid
-                RETURNING m.id
-            )
-            SELECT count(*) FROM upd
+            SELECT DISTINCT unnest(top_ids[1:5]) AS id
+            FROM search_traces
+            WHERE created_at > now() - make_interval(hours => $1)
+              AND quality_tier IN ('A', 'B')
+              AND result_count > 0
+            ORDER BY id
             """,
             hours,
         )
-    return int(n or 0)
+    return await _update_in_batches(
+        """
+        UPDATE memories
+        SET stability = LEAST(1.0, COALESCE(stability, 0.5) + 0.05)
+        WHERE id = ANY($1::uuid[]) AND stability IS DISTINCT FROM 1.0
+        """,
+        [r["id"] for r in rows],
+        label="reinforce_stability",
+    )
+
+
+# Each run also refreshes one of this many equal shares of the table: 7 days at 4 runs a day.
+TRUST_SHARES = 28
+
+
+async def recompute_trust() -> int:
+    """Bring trust_score up to date; returns the rows whose value changed.
+
+    Rows whose inputs changed since the last run come at once, all others in
+    turn within a week. Replaces a nightly transaction over 60,000 rows that
+    only ran on an idle host and left 19 % of the scores out of date.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id FROM memories
+            WHERE trust_score IS NULL
+               OR updated_at > now() - interval '7 hours'
+               OR valid_to BETWEEN now() - interval '7 hours' AND now()
+               OR id IN (SELECT memory_id FROM memory_outcomes WHERE created_at > now() - interval '7 hours')
+               OR abs(hashtext(id::text)::bigint) % $1
+                  = floor(extract(epoch FROM now()) / 21600)::bigint % $1
+            """,
+            TRUST_SHARES,
+        )
+    return await _update_in_batches(
+        """
+        UPDATE memories m
+        SET trust_score = due.score
+        FROM (SELECT id, compute_trust_score(id) AS score FROM unnest($1::uuid[]) AS id) due
+        WHERE m.id = due.id
+          AND (m.trust_score IS NULL OR abs(m.trust_score - due.score) > 0.005)
+        """,
+        [r["id"] for r in rows],
+        label="recompute_trust",
+    )
 
 
 async def supersede_memory(old_id: str, new_id: str, *, reason: str | None = None) -> bool:
@@ -5573,7 +5531,6 @@ async def expire_code_symbols(memory_ids: list[str], *, reason: str = "code_inde
         return int(result.split()[-1])
     except (ValueError, IndexError):
         return 0
-
 
 # ──────────────────────────────────────────────
 # Agent presence & meetings — owned by nobrainr.services.comms (re-exported for compat)

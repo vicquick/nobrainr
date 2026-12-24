@@ -591,24 +591,6 @@ async def get_queue_status(queue_id: str | UUID) -> dict[str, Any] | None:
         }
 
 
-async def get_queue_stats() -> dict[str, int]:
-    """Return queue depth counts by status for the dashboard widget."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT
-                count(*) FILTER (WHERE status = 'pending')    AS pending,
-                count(*) FILTER (WHERE status = 'processing') AS processing,
-                count(*) FILTER (WHERE status = 'done')       AS done,
-                count(*) FILTER (WHERE status = 'failed')     AS failed,
-                count(*) FILTER (WHERE status = 'pending' AND attempts > 0) AS retrying
-            FROM memory_write_queue
-            """
-        )
-        return {k: int(v or 0) for k, v in dict(row).items()}
-
-
 async def retry_failed(queue_id: str | UUID) -> bool:
     """Fully reset a failed (or stuck) queue row back to pending.
 

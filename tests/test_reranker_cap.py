@@ -246,13 +246,20 @@ async def test_an_impatient_caller_pauses_only_the_impatient(langsam):
 
 async def test_waiting_in_the_queue_does_not_count_as_patience(langsam, monkeypatch):
     """Most of the budget went into the queue, the call itself hardly ran."""
+
+    async def hangs(query, results, limit):
+        langsam.append(query)
+        await asyncio.sleep(2 if query == "queued" else 0)
+        raise httpx.ReadTimeout("too slow")
+
+    monkeypatch.setattr(reranker, "_rerank_http", hangs)
     monkeypatch.setattr(settings, "reranker_concurrency", 1)
     sem = reranker._get_rerank_semaphore()
     await sem.acquire()
     ruf = asyncio.create_task(
-        asyncio.wait_for(reranker.rerank("queued", _treffer(5), limit=3, budget_s=7.0), timeout=0.12)
+        asyncio.wait_for(reranker.rerank("queued", _treffer(5), limit=3, budget_s=7.0), timeout=0.6)
     )
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.2)
     sem.release()
     with pytest.raises(TimeoutError):
         await ruf

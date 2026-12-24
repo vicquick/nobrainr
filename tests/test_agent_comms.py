@@ -19,8 +19,7 @@ def test_msg_send_uses_fast_lane_and_notify():
     from nobrainr.services import comms
 
     src = inspect.getsource(comms.send_message)
-    assert "defer_extraction=True" in src
-    assert "skip_dedup=True" in src
+    assert "record_only=True" in src
     assert "pg_notify" in src
     assert '"agent-msg"' in src
 

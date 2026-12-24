@@ -170,17 +170,3 @@ async def decide_write_action(
     except Exception:
         logger.exception("Write path LLM decision failed, defaulting to ADD")
         return {"action": "ADD", "target_id": "", "content": "", "reason": "LLM decision failed"}
-
-
-# Backwards compatibility alias
-async def check_memory_dedup(content: str, embedding: list[float]) -> dict | None:
-    """Legacy dedup check — wraps decide_write_action for old callers."""
-    result = await decide_write_action(content, embedding)
-    if result["action"] == "UPDATE":
-        return {
-            "should_merge": True,
-            "target_id": result["target_id"],
-            "merged_content": result["content"],
-            "reason": result["reason"],
-        }
-    return None

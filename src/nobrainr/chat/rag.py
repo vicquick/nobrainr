@@ -10,6 +10,7 @@ import httpx
 from nobrainr.config import settings
 from nobrainr.db import queries
 from nobrainr.embeddings.ollama import embed_text
+from nobrainr.services.retrieval import knowledge_hits
 
 from .prompts import SYSTEM_PROMPT
 from .sanitize import is_injection_attempt, sanitize_context, sanitize_user_input
@@ -222,10 +223,7 @@ async def _try_fast_answer(question: str) -> str | None:
                 break
             if topic and len(topic) > 2:
                 try:
-                    embedding = await embed_text(topic)
-                    results = await queries.search_memories(
-                        embedding=embedding, limit=5, threshold=0.3, text_query=topic,
-                    )
+                    results = (await knowledge_hits(topic, limit=5, threshold=0.3))[:5]
                     if results:
                         parts = [f"Found {len(results)} memories about \"{topic}\":\n"]
                         for i, m in enumerate(results, 1):
@@ -266,10 +264,7 @@ async def _try_fast_answer(question: str) -> str | None:
         if any(w in _likely_topics for w in words):
             topic = question.strip().rstrip("?.!")
             try:
-                embedding = await embed_text(topic)
-                results = await queries.search_memories(
-                    embedding=embedding, limit=5, threshold=0.3, text_query=topic,
-                )
+                results = (await knowledge_hits(topic, limit=5, threshold=0.3))[:5]
                 if results:
                     parts = [f"Here's what I know about \"{topic}\":\n"]
                     for i, m in enumerate(results, 1):
@@ -330,12 +325,9 @@ async def stream_chat_response(
     yield _sse("thinking", {"status": "Searching knowledge base..."})
 
     # 5. Hybrid memory search — fetch more for sources, top-N for LLM context
-    all_memories = await queries.search_memories(
-        embedding=embedding,
-        limit=settings.chat_max_source_memories,
-        threshold=0.25,
-        text_query=clean,
-    )
+    all_memories = (await knowledge_hits(
+        clean, embedding=embedding, limit=settings.chat_max_source_memories,
+    ))[: settings.chat_max_source_memories]
     context_memories = all_memories[: settings.chat_max_context_memories]
 
     # 5b. Search facts for more precise context (Mem0-style)

@@ -13,7 +13,6 @@ import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
-import pytest
 
 from nobrainr.db import queries as db_queries
 from nobrainr.mcp import server as mcp_server

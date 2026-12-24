@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Literal
 
 from nobrainr.config import settings
-from nobrainr.db import queries
+from nobrainr.db import queries, write_queue
 
 logger = logging.getLogger("nobrainr")
 
@@ -129,7 +129,7 @@ def _monitoring_enabled() -> bool:
 JOB_REGISTRY: tuple[JobSpec, ...] = (
     # ── SQL maintenance & eval jobs ─────────────────────────────────────────
     JobSpec("maintenance", "sql", lambda: settings.maintenance_interval_hours, "scheduler._job_maintenance", initial_delay=60),
-    JobSpec("feedback_integration", "sql", lambda: settings.feedback_interval_hours, "scheduler._job_feedback_integration", initial_delay=120),
+    JobSpec("trust_recompute", "sql", 6.0, "scheduler._job_trust_recompute", initial_delay=1800),
     JobSpec("memory_decay", "sql", lambda: settings.decay_interval_hours, "memory_decay", initial_delay=300),
     JobSpec("chatgpt_quality_archive", "sql", 24.0, "chatgpt_quality_archive", initial_delay=INITIAL_DELAY_SECONDS),
     JobSpec("auto_tier", "sql", 6.0, "scheduler._job_auto_tier", initial_delay=600),
@@ -401,7 +401,6 @@ class Scheduler:
 
     async def _memory_write_worker(self) -> None:
         """Drain memory_write_queue FIFO via FOR UPDATE SKIP LOCKED."""
-        from nobrainr.db import write_queue
         from nobrainr.services.memory import store_memory_with_extraction
 
         logger.info("memory_write_worker started — draining memory_write_queue")
@@ -541,7 +540,6 @@ class Scheduler:
 
     async def _stale_processing_reaper(self) -> None:
         """Periodically reset memory_write_queue rows stuck in 'processing'."""
-        from nobrainr.db import write_queue
 
         await asyncio.sleep(STALE_PROCESSING_REAPER_INTERVAL)
 
@@ -710,6 +708,7 @@ class Scheduler:
                 importance_count = await queries.recompute_importance()
                 decay_count = await queries.decay_stability()
                 retention = await queries.analyze_tables()
+                queue_pruned = await write_queue.prune_old_completed()
             finally:
                 await conn.execute("SELECT pg_advisory_unlock($1)", LOCK_KEY)
 
@@ -719,17 +718,14 @@ class Scheduler:
             "audit_log_pruned": retention["audit_log_pruned"],
             "memory_versions_pruned": retention["memory_versions_pruned"],
             "scheduler_runs_pruned": retention.get("scheduler_runs_pruned", 0),
+            "write_queue_pruned": queue_pruned,
             "ran_at": datetime.now().isoformat(),
         }
 
     @staticmethod
-    async def _job_feedback_integration() -> dict:
-        """Adjust importance based on memory_outcomes feedback."""
-        updated = await queries.integrate_feedback_scores()
-        return {
-            "feedback_adjusted": updated,
-            "ran_at": datetime.now().isoformat(),
-        }
+    async def _job_trust_recompute() -> dict:
+        """Refresh trust scores in small batches."""
+        return {"updated": await queries.recompute_trust(), "ran_at": datetime.now().isoformat()}
 
     @staticmethod
     async def _job_retrieval_eval() -> dict:

@@ -124,6 +124,7 @@ def test_sse_transport_and_bearer_auth(monkeypatch: pytest.MonkeyPatch, capsys: 
 
 
 def test_store_and_stdin(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     calls = _mock_mcp(monkeypatch, lambda tool, args: {"id": "mem-99", "status": "stored"})
     rc = client_cli.main(["store", "Remember this", "--tags", "t1,t2", "--machine", "devbox"])
     assert rc == 0

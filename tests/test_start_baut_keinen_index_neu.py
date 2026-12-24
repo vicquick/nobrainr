@@ -74,6 +74,8 @@ async def test_busy_lock_is_retried(monkeypatch):
 async def test_real_postgres_builds_from_nothing_and_second_start_keeps_the_index():
     pool = await asyncpg.create_pool(os.environ["NOBRAINR_TEST_PG"], min_size=1, max_size=2)
     try:
+        await pool.execute("DROP SCHEMA public CASCADE")
+        await pool.execute("CREATE SCHEMA public")
         assert await schema.init_schema(pool) is True
         before = await pool.fetchval("SELECT 'idx_memories_content_fts'::regclass::oid")
         assert await schema.init_schema(pool) is False

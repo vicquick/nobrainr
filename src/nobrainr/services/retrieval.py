@@ -22,6 +22,7 @@ from nobrainr.config import settings
 from nobrainr.db import pool as db_pool
 from nobrainr.db import queries
 from nobrainr.embeddings import ollama as ollama_embed
+from nobrainr.services.result_shape import spread_sources
 
 logger = logging.getLogger("nobrainr")
 
@@ -153,6 +154,33 @@ _extract_temporal_bounds = extract_temporal_bounds
 # Session brief (context cards)
 # ──────────────────────────────────────────────
 
+def _card(row) -> dict:
+    return {
+        "title": row["title"],
+        "brief": row["body"],
+        "subject": row["subject_key"],
+        "trust_score": row["trust_score"],
+        "built_at": str(row["built_at"]),
+        "published_accuracy": row["published_accuracy"],
+    }
+
+
+async def _project_page(pool, project_id: str) -> dict | None:
+    """The page card_builder keeps for a project, unless the fact check failed it."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.title, c.body, c.subject_key, c.trust_score, c.built_at, c.published_accuracy
+            FROM context_cards c
+            JOIN projects p ON p.canonical = c.subject_key
+            WHERE c.subject_type = 'project' AND p.id = $1::uuid
+              AND (c.published_accuracy IS NULL OR c.published_accuracy >= 0.5)
+            """,
+            project_id,
+        )
+    return _card(row) if row else None
+
+
 async def get_session_brief(task: str | None = None, limit: int = 5, project: str | None = None) -> dict:
     """Return pre-thought, trust-filtered context cards for a task (or newest cards).
 
@@ -196,18 +224,7 @@ async def get_session_brief(task: str | None = None, limit: int = 5, project: st
         logger.exception("session_brief query failed")
         return {"cards": [], "count": 0, "error": "brief lookup failed"}
 
-    cards = [
-        {
-            "title": r["title"],
-            "brief": r["body"],
-            "subject": r["subject_key"],
-            "trust_score": r["trust_score"],
-            "built_at": str(r["built_at"]),
-            "published_accuracy": r["published_accuracy"],
-        }
-        for r in rows
-        if (r["score"] or 0) > 0.05
-    ]
+    cards = [_card(r) for r in rows if (r["score"] or 0) > 0.05]
     if project:
         from nobrainr.services.projects import filter_ids, load_registry, resolve
 
@@ -220,6 +237,9 @@ async def get_session_brief(task: str | None = None, limit: int = 5, project: st
                 return bool(hit) and hit.id not in keep
 
             cards = [c for c in cards if not _foreign(c["subject"])]
+            page = await _project_page(pool, keep[0])  # the project itself, then its predecessors
+            if page:
+                cards = [page, *(c for c in cards if c["subject"] != page["subject"])][:limit]
     out: dict = {"cards": cards, "count": len(cards)}
     if not task:
         out["hinweis"] = "ohne task: neueste Karten — mit task kommen die passenden"
@@ -322,6 +342,41 @@ _persist_search_trace = persist_search_trace
 # ──────────────────────────────────────────────
 # Primary hybrid search pipeline
 # ──────────────────────────────────────────────
+
+async def knowledge_hits(
+    query: str,
+    *,
+    limit: int,
+    embedding: list[float] | None = None,
+    threshold: float = 0.25,
+    trust_floor: float | None = None,
+    tags: list[str] | None = None,
+    category: str | None = None,
+) -> list[dict]:
+    """Hits that may go into a prompt: the one fast way to them, without any LLM.
+
+    Agent messages stay out unless ``category`` or ``tags`` ask for them, rows
+    below ``trust_floor`` are dropped (unscored rows pass), and sources are spread
+    if ``search_max_per_source`` says so. Returns up to ``3 * limit`` rows
+    in hybrid order, so the caller can rerank or simply cut. For the full pipeline
+    use search_memories_pipeline().
+    """
+    if embedding is None:
+        embedding = await ollama_embed.embed_text(query)
+    hits = await queries.search_memories(
+        embedding=embedding,
+        limit=limit * 3,
+        threshold=threshold,
+        text_query=query,
+        tags=tags,
+        category=category,
+        include_cold=queries.asks_for_messages(category, tags),
+        exclude_categories=queries.default_exclude_categories(category, tags),
+    )
+    if trust_floor is not None:
+        hits = [h for h in hits if h.get("trust_score") is None or h["trust_score"] >= trust_floor]
+    return spread_sources(hits, settings.search_max_per_source)
+
 
 async def search_memories_pipeline(
     query: str,
@@ -465,6 +520,9 @@ async def search_memories_pipeline(
             results.append(row)
     else:
         results = all_results[0]
+
+    # Before reranking: only the first few candidates get scored.
+    results = spread_sources(results, settings.search_max_per_source)
 
     _rerank_skip_dominant = False
     if (

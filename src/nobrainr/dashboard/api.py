@@ -21,6 +21,8 @@ from nobrainr.embeddings.ollama import embed_text, embed_text_with_timeout, Embe
 from nobrainr.events import subscribe
 from nobrainr.extraction.llm import direct_slots_url
 from nobrainr.services import graph_projection as _gp
+from nobrainr.services.result_shape import oldest_first
+from nobrainr.services.retrieval import knowledge_hits
 from nobrainr.services.graph_projection import (
     _GALAXY_CACHE_GZ_PATH,
     _GALAXY_CACHE_PATH,
@@ -563,6 +565,7 @@ async def api_memories(request: Request) -> JSONResponse:
                 source_machine=source_machine,
                 text_query=q,
                 exclude_categories=exclude_categories,
+                include_cold=queries.asks_for_messages(category, tags),
             )
         else:
             # FTS-only fallback: zero vector disables vector branch, FTS still runs
@@ -575,6 +578,7 @@ async def api_memories(request: Request) -> JSONResponse:
                 source_machine=source_machine,
                 text_query=q,
                 exclude_categories=exclude_categories,
+                include_cold=queries.asks_for_messages(category, tags),
             )
         if min_quality is not None:
             memories = [m for m in memories if (m.get("quality_score") or 0) >= min_quality]
@@ -864,7 +868,6 @@ async def api_scheduler(request: Request) -> JSONResponse:
         "scheduler_enabled": settings.scheduler_enabled,
         "llm_jobs_paused": scheduler._llm_jobs_paused,
         "maintenance_interval_hours": settings.maintenance_interval_hours,
-        "feedback_interval_hours": settings.feedback_interval_hours,
         "jobs": jobs,
         "feedback": feedback,
         "recent_events": mapped_events,
@@ -1027,12 +1030,7 @@ async def api_smart_recall(request: Request) -> JSONResponse:
         return JSONResponse(await queries.fts_memories(
             q, limit=limit, exclude_categories=exclude_categories,
         ))
-    results = await queries.search_memories(
-        embedding=embedding, limit=limit, threshold=0.25,
-        text_query=q,  # hybrid mode: vector + FTS
-        exclude_categories=exclude_categories,
-    )
-    return JSONResponse(results)
+    return JSONResponse((await knowledge_hits(q, embedding=embedding, limit=limit))[:limit])
 
 
 async def api_brief(request: Request) -> JSONResponse:
@@ -1088,22 +1086,15 @@ async def api_brief(request: Request) -> JSONResponse:
     embedding: list[float] | None = None
     try:
         embedding = await embed_text(q)
-        hits = await queries.search_memories(
-            embedding=embedding, limit=n_mem * 3, threshold=0.25, text_query=q,
-            # Injected into every prompt: knowledge only, no agent messages.
-            exclude_categories=queries.default_exclude_categories(None, None),
-        )
-        hit_pool = [
-            h for h in hits
-            if (h.get("trust_score") is None or h["trust_score"] >= trust_floor)
-        ]
+        hit_pool = await knowledge_hits(q, embedding=embedding, limit=n_mem, trust_floor=trust_floor)
         # M2 fix (2026-08-11): this path served RAW hybrid rank — injection
         # precision measured 0.20 (v2 era) and 0.225 (v3, trust floor alone:
         # trust ≠ relevance). The cross-encoder is what makes top-K precise;
         # Without its own budget the server kept scoring long after the hook
         # had hung up. Too slow or failed: hybrid order.
         hit_pool = await _rerank_im_budget(q, hit_pool, n_mem, _BRIEF_RERANK_BUDGET_S)
-        memories = hit_pool[:n_mem]
+        # The hook prints this list into the prompt as it is: newest last.
+        memories = oldest_first(hit_pool[:n_mem])
     except Exception:
         pass  # cards alone still brief the agent
 
@@ -1346,7 +1337,9 @@ async def api_memory_source(request: Request) -> JSONResponse:
       - crawl → {kind:'web', url:<source_ref>}
       - github → {kind:'github', ref:<source_ref>, url:'https://github.com/<owner>/<repo>'}
       - chatgpt / claude → {kind:'thread', conversation_id, url:'/api/conversations/<id>'}
-      - sticky_notes / session / manual → {kind:'inline', content:<excerpt>}
+      - written by a job from other memories → {kind:'derived', sources:[{id, summary, url}]}
+      - stored by an agent session → {kind:'session', session_id, host, content}
+      - sticky_notes / manual → {kind:'inline', content:<excerpt>}
     """
     memory_id = request.path_params["memory_id"]
     if not _valid_uuid(memory_id):
@@ -1393,6 +1386,23 @@ async def api_memory_source(request: Request) -> JSONResponse:
                 "kind": "thread", "conversation_id": conv_id,
                 "url": f"/api/conversations/{conv_id}",
             })
+    # Written by a job from other memories: lead to those.
+    derived = metadata.get("source_memory_ids") if isinstance(metadata, dict) else None
+    if isinstance(derived, list) and derived:
+        found = [await queries.get_memory(i) for i in derived[:20] if isinstance(i, str) and _valid_uuid(i)]
+        return JSONResponse({
+            "kind": "derived",
+            "sources": [
+                {"id": str(m["id"]), "summary": m.get("summary") or (m.get("content") or "")[:200],
+                 "url": f"/api/memories/{m['id']}"}
+                for m in found if m
+            ],
+        })
+    if isinstance(metadata, dict) and metadata.get("session_id"):
+        return JSONResponse({
+            "kind": "session", "session_id": metadata["session_id"], "host": metadata.get("session_host"),
+            "content": (mem.get("content") or "")[:2000],
+        })
     # Fallback: show source_ref as plain string
     return JSONResponse({
         "kind": "inline",

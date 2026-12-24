@@ -144,7 +144,7 @@ async def test_store_memory_never_fails_on_project_hints(monkeypatch: pytest.Mon
 
     class _Conn:
         async def fetchrow(self, sql: str, *args):
-            seen["project_id"] = args[-1]
+            seen["project_id"] = args[14]  # $15
             from datetime import datetime, timezone
             return {"id": "m-1", "created_at": datetime(2026, 12, 12, tzinfo=timezone.utc)}
 

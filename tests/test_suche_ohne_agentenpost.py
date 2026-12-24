@@ -215,8 +215,12 @@ def test_memory_search_excludes_unless_asked():
 def test_injection_endpoints_exclude_and_the_command_palette_does_not():
     from nobrainr.dashboard import api
 
-    for handler in (api.api_brief, api.api_smart_recall):
-        assert "default_exclude_categories(None, None)" in inspect.getsource(handler)
+    from nobrainr.chat import rag
+    from nobrainr.services import retrieval
+
+    for handler in (api.api_brief, api.api_smart_recall, rag.stream_chat_response):
+        assert "await knowledge_hits(" in inspect.getsource(handler)
+    assert "queries.default_exclude_categories(category, tags)" in inspect.getsource(retrieval.knowledge_hits)
     # failed-fix lane searches by tag and must keep its own filter
     assert 'tags=["error-pattern"], include_cold=True' in inspect.getsource(api.api_brief)
     assert "exclude_categories" not in inspect.getsource(api.api_recall)
@@ -288,5 +292,7 @@ async def test_zero_days_switches_the_cold_rule_off(monkeypatch):
     with patch.object(queries, "get_pool", AsyncMock(return_value=pool)):
         counts = await queries.auto_tier_memories()
 
-    assert all("agent-comm" not in c.args[0] for c in conn.execute.call_args_list)
+    # Nothing is aged out; reading a message still never makes it hot.
+    writes = [c.args[0] for c in conn.execute.call_args_list if "agent-comm" in c.args[0]]
+    assert writes and all("category IS DISTINCT FROM 'agent-comm'" in w for w in writes)
     assert counts["agent_comm_cold"] == 0

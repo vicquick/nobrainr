@@ -94,7 +94,10 @@ async def synthesis() -> dict:
                     category="insight",
                     tags=["synthesized", cand["entity_type"]],
                     confidence=result.get("confidence", 0.7),
-                    metadata={"source_entity": cand["entity_name"]},
+                    metadata={
+                        "source_entity": cand["entity_name"],
+                        "source_memory_ids": [str(i) for i in (cand.get("memory_ids") or [])[:20]],
+                    },
                 )
                 # Log synthesis event for cooldown tracking
                 await queries.log_agent_event(
@@ -269,6 +272,7 @@ async def cross_machine_insights() -> dict:
                     metadata={
                         "entity_id": str(cluster["entity_id"]),
                         "machines": [str(m) for m in machines],
+                        "source_memory_ids": [str(i) for i in (cluster.get("memory_ids") or [])[:20]],
                     },
                 )
                 count += 1
