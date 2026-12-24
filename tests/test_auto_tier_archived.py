@@ -42,8 +42,9 @@ async def _run(ids=()):
 
 async def test_promotions_exclude_archived_and_alignment_runs():
     conn, counts = await _run([uuid4()])
-    promotions = _updates(conn, 0) + _updates(conn, 1) + _updates(conn, 2)
-    assert len(promotions) == 3
+    promotions = _updates(conn, 0) + _updates(conn, 1)
+    assert len(promotions) == 2
+    assert _updates(conn, 2) == []
     for call in promotions:
         assert "category IS DISTINCT FROM '_archived'" in call.args[0]
 
@@ -55,7 +56,7 @@ async def test_promotions_exclude_archived_and_alignment_runs():
 
 async def test_promotions_skip_rows_that_would_be_demoted_again():
     conn, _ = await _run([uuid4()])
-    for call in _updates(conn, 0) + _updates(conn, 1) + _updates(conn, 2):
+    for call in _updates(conn, 0) + _updates(conn, 1):
         assert "trust_score >= 0.30" in call.args[0]
         assert "superseded_by IS NULL" in call.args[0]
         assert "valid_to >= now()" in call.args[0]

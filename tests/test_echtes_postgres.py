@@ -107,7 +107,7 @@ async def test_tier_rules_agree_with_each_other(pool):
     )
     first = await queries.auto_tier_memories()
     tiers = {str(r["id"]): r["tier"] for r in await pool.fetch("SELECT id, tier FROM memories")}
-    assert tiers == {outdated: 3, hot: 1, message: 3}
+    assert tiers == {outdated: 3, hot: 2, message: 3}
     assert first["left_over"] == 0
     second = await queries.auto_tier_memories()
     assert not any(second.values())
@@ -193,3 +193,35 @@ async def test_unread_mail_comes_newest_first_and_read_marks_are_written_once(po
     assert await unread(limit=10) == ids[3::-1]
     assert await unread(limit=2) == [ids[3], ids[2]]
     assert await unread(limit=2, offset=2) == [ids[1], ids[0]]
+
+
+async def test_tier_run_spends_no_writes_on_warm_rows(pool):
+    warm = await _store("oft gelesen", 1)
+    cold = await _store("wieder gelesen", 2)
+    await pool.execute("UPDATE memories SET tier = 2, last_accessed_at = now(), access_count = 2")
+    await pool.execute("UPDATE memories SET tier = 3 WHERE id = $1::uuid", cold)
+    counts = await queries.auto_tier_memories()
+    tiers = {str(r["id"]): r["tier"] for r in await pool.fetch("SELECT id, tier FROM memories")}
+    assert tiers == {warm: 2, cold: 1} and counts["promoted_to_1"] == 1
+
+
+async def test_old_messages_wait_for_no_extraction(pool):
+    note = await _store("Notiz", 1)
+    await _store("Post", 2, category="agent-comm")
+    await pool.execute("UPDATE memories SET extraction_status = NULL")
+    assert [str(r["id"]) for r in await queries.get_unextracted_memories(10)] == [note]
+
+
+async def test_pruning_keeps_what_waiting_memories_still_mention(pool):
+    await pool.execute("DELETE FROM entities")
+    await _store("Hier steht Setup.sh noch drin", 1)
+    await _store("Post nennt alt.sh", 2, category="agent-comm")
+    await pool.execute("UPDATE memories SET extraction_status = NULL")
+    for name, kind, extra in (
+        ("setup.sh", "file", "{}"), ("alt.sh", "file", "{}"), ("README", "file", '{"bridge_score": 1}'), ("Traefik", "service", "{}"),
+    ):
+        await pool.execute(
+            "INSERT INTO entities (name, entity_type, canonical_name, metadata, created_at)"
+            " VALUES ($1, $2, lower($1), $3::text::jsonb, now() - interval '9 days')", name, kind, extra)
+    assert (await queries.prune_noise_entities(min_age_hours=72))["entities_pruned"] == 1
+    assert {r["name"] for r in await pool.fetch("SELECT name FROM entities")} == {"setup.sh", "README", "Traefik"}
