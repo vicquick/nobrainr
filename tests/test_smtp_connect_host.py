@@ -38,3 +38,21 @@ def test_empty_connect_host_uses_smtp_host(smtp_env, monkeypatch):
     with pytest.raises(ConnectionRefusedError):
         monitoring._send_smtp("s", "b")
     assert smtp_env == [("mail.example.org", 587)]
+
+
+def test_smtp_generates_date_and_unique_message_id(smtp_env, monkeypatch):
+    from email import message_from_string
+    from email.utils import parsedate_to_datetime
+    from unittest.mock import MagicMock
+
+    server = MagicMock()
+    monkeypatch.setattr(monitoring, "_RoutedSMTP_SSL", lambda **kw: server)
+    monkeypatch.setattr(settings, "monitoring_smtp_port", 465)
+    monitoring._send_smtp("s", "b")
+    monitoring._send_smtp("s", "b")
+    messages = [message_from_string(call.args[2]) for call in server.sendmail.call_args_list]
+    assert len({msg["Message-ID"] for msg in messages}) == 2
+    for msg in messages:
+        assert parsedate_to_datetime(msg["Date"]).utcoffset().total_seconds() == 0
+        assert msg["Message-ID"].startswith("<") and msg["Message-ID"].endswith(">")
+        assert "@" in msg["Message-ID"]
