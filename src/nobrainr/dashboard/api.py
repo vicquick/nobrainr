@@ -967,10 +967,7 @@ async def api_recall(request: Request) -> JSONResponse:
 
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE memories SET last_accessed_at = now(), access_count = access_count + 1 WHERE id = ANY($1)",
-                [UUID(r["id"]) for r in results],
-            )
+            await queries.touch_memories(conn, [UUID(r["id"]) for r in results])
     return JSONResponse(results)
 
 
