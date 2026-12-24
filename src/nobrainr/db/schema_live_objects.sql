@@ -27,6 +27,16 @@ ALTER TABLE community_summaries ADD COLUMN IF NOT EXISTS embedding_model text;
 ALTER TABLE entity_relations ADD COLUMN IF NOT EXISTS llm_reviewed_at timestamp with time zone;
 ALTER TABLE entity_relations ADD COLUMN IF NOT EXISTS llm_verdict text;
 
+-- updated_at means "what this memory says or how it is judged changed". Scores, reads
+-- and tiers are rewritten by jobs all day: they made 81,574 of 289,000 rows look
+-- fresh on 2026-12-24 and put old rows first wherever updated_at sorts.
+DROP TRIGGER IF EXISTS trg_memories_updated_at ON memories;
+CREATE TRIGGER trg_memories_updated_at
+    BEFORE UPDATE OF content, summary, tags, category, confidence, metadata, source_ref,
+        claim_kind, superseded_by, contradicted_by, valid_to, verified_at,
+        external_verdict ON memories
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
 CREATE TABLE IF NOT EXISTS llm_chew_metrics (
     id uuid DEFAULT uuidv7() NOT NULL,
     pipeline text NOT NULL,
