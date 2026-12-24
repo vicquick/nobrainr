@@ -264,7 +264,7 @@ async def probe_generator() -> dict:
             SELECT m.id, left(COALESCE(m.summary,'') || ' | ' || m.content, 600) AS text
             FROM memories m
             WHERE m.claim_kind IN ('infra-state', 'code-state', 'fact')
-              AND m.tier <= 1
+              AND m.tier < 3
               AND m.superseded_by IS NULL
               AND m.verified_at IS NULL
               AND NOT EXISTS (

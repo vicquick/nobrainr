@@ -2705,7 +2705,8 @@ async def get_unextracted_memories(batch_size: int = 5) -> list[dict]:
             """
             SELECT id, content, summary, tags, category
             FROM memories
-            WHERE extraction_status IS NULL OR extraction_status = 'failed'
+            WHERE (extraction_status IS NULL OR extraction_status = 'failed')
+              AND category IS DISTINCT FROM 'agent-comm'  -- records, not knowledge (see RECORD_ONLY)
             ORDER BY created_at ASC
             LIMIT $1
             """,
@@ -3765,56 +3766,45 @@ async def prune_noise_entities(*, min_age_hours: int = 24) -> dict:
         'command', 'config', 'file', 'container',
         'commit', 'composable', 'function',
     )
+    guards = """
+        e.entity_type = ANY($2::text[])
+        AND e.created_at < NOW() - make_interval(hours => $1)
+        AND (SELECT COUNT(*) FROM entity_memories em WHERE em.entity_id = e.id) <= 1
+        AND (e.metadata->>'bridge_score' IS NULL)
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
-        # Log what will be pruned BEFORE deleting (lightweight — just names)
-        pruned_names = await conn.fetch(
-            """
-            SELECT e.name, e.entity_type
-            FROM entities e
-            WHERE e.entity_type = ANY($2::text[])
-              AND e.created_at < NOW() - make_interval(hours => $1)
-              AND (SELECT COUNT(*) FROM entity_memories em WHERE em.entity_id = e.id) <= 1
-              AND (e.metadata->>'bridge_score' IS NULL)
-            LIMIT 500
-            """,
-            min_age_hours,
-            list(NOISE_TYPES),
+        candidates = await conn.fetch(
+            f"SELECT e.id, e.name FROM entities e WHERE {guards}", min_age_hours, list(NOISE_TYPES),
         )
-        if pruned_names:
-            import logging
-            _log = logging.getLogger("nobrainr")
-            names = [f"{r['name']}({r['entity_type']})" for r in pruned_names[:20]]
-            _log.info(
-                "Entity pruning (surgical): deleting up to %d entities (sample: %s)",
-                len(pruned_names), ", ".join(names),
-            )
-
-        # Surgical prune: same guards as the sample query above. All 5 guards
-        # are in the SQL so we can't accidentally widen the scope.
-        result = await conn.execute(
-            """
-            DELETE FROM entities
-            WHERE id IN (
-                SELECT e.id
-                FROM entities e
-                WHERE e.entity_type = ANY($2::text[])
-                  AND e.created_at < NOW() - make_interval(hours => $1)
-                  AND (SELECT COUNT(*) FROM entity_memories em WHERE em.entity_id = e.id) <= 1
-                  AND (e.metadata->>'bridge_score' IS NULL)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM memories m
-                      WHERE (m.extraction_status IS NULL OR m.extraction_status = 'pending')
-                        AND m.content ILIKE '%' || e.name || '%'
-                      LIMIT 1
-                  )
-            )
-            """,
-            min_age_hours,
-            list(NOISE_TYPES),
+        waiting = await conn.fetch(
+            "SELECT content FROM memories WHERE (extraction_status IS NULL OR extraction_status = 'pending')"
+            " AND category IS DISTINCT FROM 'agent-comm'"
         )
-        pruned = int(result.split()[-1]) if result else 0
 
+    # Guard 5 in memory: one ILIKE per entity over all waiting rows held a single
+    # DELETE open for 12 to 45 minutes.
+    def _unmentioned() -> list:
+        text = "\n".join(r["content"] or "" for r in waiting).lower()
+        return [c for c in candidates if c["name"].lower() not in text]
+
+    noise = await asyncio.to_thread(_unmentioned)
+    if noise:
+        logger.info(
+            "Entity pruning (surgical): deleting up to %d entities (sample: %s)",
+            len(noise), ", ".join(c["name"] for c in noise[:20]),
+        )
+    pruned = 0
+    for start in range(0, len(noise), _MAINTENANCE_BATCH_SIZE):
+        ids = [c["id"] for c in noise[start : start + _MAINTENANCE_BATCH_SIZE]]
+        async with pool.acquire() as conn:
+            # The guards are checked again: an entity may have been mentioned meanwhile.
+            pruned += _affected(await conn.execute(
+                f"DELETE FROM entities e WHERE e.id = ANY($3::uuid[]) AND {guards}",
+                min_age_hours, list(NOISE_TYPES), ids,
+            ))
+
+    async with pool.acquire() as conn:
         # Also delete orphaned relations (safety net)
         orphan_result = await conn.execute(
             """
@@ -4182,7 +4172,8 @@ async def get_stats() -> dict:
                 (SELECT count(*) FROM entities) AS total_entities,
                 (SELECT count(*) FROM entity_relations WHERE valid = true) AS total_relations,
                 (SELECT count(*) FROM memories WHERE extraction_status = 'done') AS extraction_done,
-                (SELECT count(*) FROM memories WHERE extraction_status IS NULL OR extraction_status = 'failed') AS extraction_pending
+                (SELECT count(*) FROM memories WHERE (extraction_status IS NULL OR extraction_status = 'failed')
+                    AND category IS DISTINCT FROM 'agent-comm') AS extraction_pending
             """
         )
         by_source = await conn.fetch(
@@ -5132,7 +5123,7 @@ async def auto_tier_memories() -> dict:
 
     Rules (applied in priority order):
     - Tier 0 (pinned): importance >= 0.9 AND access_count >= 10
-    - Tier 1 (hot): accessed in last 7 days OR quality_score >= 0.8
+    - Tier 1 (back from cold): in tier 3, but accessed in last 7 days OR quality_score >= 0.8
     - Tier 3 (cold): (not accessed in 30+ days AND importance < 0.3 AND access_count < 3)
                      OR quality_score < 0.35 (LLM-assessed low quality, memory age > 7d)
     - Tier 2 (standard): everything else
@@ -5145,6 +5136,10 @@ async def auto_tier_memories() -> dict:
     re-accrued access_count from result inclusion, and the promotion became
     self-reinforcing (6.5K rows drifted this way by 2026-08-11). Un-archiving
     is a deliberate act (restore a real category), never an access side effect.
+
+    Tier 2 rows are not raised to 1: every search only asks for tier < 3, yet each
+    move cost ~1.5 s of index writes. On 2026-12-24 those moves used up the whole
+    run, and 11,500 outdated rows never got their turn.
 
     Promotions also skip whatever the outdated rule (superseded, expired or
     trust_score < 0.30) and the agent-comm rule below would demote again:
@@ -5168,7 +5163,7 @@ async def auto_tier_memories() -> dict:
         (
             "promoted_to_1",
             1,
-            f"""tier > 1
+            f"""tier = 3
               AND (last_accessed_at > now() - interval '7 days' OR quality_score >= 0.8)
               {_TIER_PROMOTABLE} {keep_message_cold}""",
             (),
@@ -5189,12 +5184,6 @@ async def auto_tier_memories() -> dict:
                   -- Low quality score (LLM-assessed): regardless of access pattern
                   OR (quality_score IS NOT NULL AND quality_score < 0.35)
               )""",
-            (),
-        ),
-        (
-            "recovered_from_cold",
-            2,
-            f"tier = 3 AND last_accessed_at > now() - interval '7 days' {_TIER_PROMOTABLE} {keep_message_cold}",
             (),
         ),
         # Superseded, expired or distrusted: search skips most of these anyway

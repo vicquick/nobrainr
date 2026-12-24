@@ -821,7 +821,8 @@ async def api_scheduler(request: Request) -> JSONResponse:
                 "SELECT COUNT(*) FROM memories WHERE extraction_status = 'done'"
             )
             health["extraction_pending"] = await conn.fetchval(
-                "SELECT COUNT(*) FROM memories WHERE extraction_status IS NULL OR extraction_status = 'failed'"
+                "SELECT COUNT(*) FROM memories WHERE (extraction_status IS NULL OR extraction_status = 'failed')"
+                " AND category IS DISTINCT FROM 'agent-comm'"
             )
             health["total_entities"] = await conn.fetchval("SELECT COUNT(*) FROM entities")
             health["total_relations"] = await conn.fetchval("SELECT COUNT(*) FROM entity_relations")
@@ -2401,7 +2402,8 @@ async def api_health_detailed(request: Request) -> JSONResponse:
             """
         )
         extraction_pending = await conn.fetchval(
-            "SELECT COUNT(*) FROM memories WHERE extraction_status IS NULL OR extraction_status = 'failed'"
+            "SELECT COUNT(*) FROM memories WHERE (extraction_status IS NULL OR extraction_status = 'failed')"
+                " AND category IS DISTINCT FROM 'agent-comm'"
         )
         quality_unscored = await conn.fetchval(
             "SELECT COUNT(*) FROM memories WHERE quality_score IS NULL"
