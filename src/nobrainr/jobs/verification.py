@@ -477,7 +477,7 @@ async def reconciliation_sweep() -> dict:
                     SET claim_kind = 'historical',
                         metadata = COALESCE(metadata,'{}'::jsonb)
                             || jsonb_build_object('reconciled', 'executed_plan',
-                                                  'reconcile_reason', $2)
+                                                  'reconcile_reason', $2::text)
                     WHERE id = $1
                     """,
                     cand["id"], reason,
