@@ -99,6 +99,24 @@ async def test_run_stops_at_the_time_budget(monkeypatch):
     assert counts["left_over"] > 0
 
 
+async def test_a_long_rule_leaves_time_for_every_other_rule(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(queries.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(queries, "TIER_RUN_SECONDS", 600)
+    pool, conn = _mock_pool([uuid4() for _ in range(queries.TIER_BATCH * 1000)])
+
+    async def execute(sql, *args):
+        if "SET tier" in sql:
+            clock[0] += 10
+        return "UPDATE 1"
+
+    conn.execute = AsyncMock(side_effect=execute)
+    with patch.object(queries, "get_pool", AsyncMock(return_value=pool)):
+        counts = await queries.auto_tier_memories()
+    assert all(counts[rule] > 0 for rule in counts if rule != "left_over")
+    assert clock[0] <= 600 + 10 * len(counts)
+
+
 async def test_reads_count_once_per_hour_and_never_wait():
     conn = AsyncMock()
     ids = [uuid4()]
