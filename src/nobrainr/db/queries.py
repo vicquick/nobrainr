@@ -5123,7 +5123,8 @@ async def auto_tier_memories() -> dict:
 
     Rules (applied in priority order):
     - Tier 0 (pinned): importance >= 0.9 AND access_count >= 10
-    - Tier 1 (back from cold): in tier 3, but accessed in last 7 days OR quality_score >= 0.8
+    - Tier 1 (back from cold): in tier 3, but accessed in last 7 days and at least twice,
+                               OR quality_score >= 0.8
     - Tier 3 (cold): (not accessed in 30+ days AND importance < 0.3 AND access_count < 3)
                      OR quality_score < 0.35 (LLM-assessed low quality, memory age > 7d)
     - Tier 2 (standard): everything else
@@ -5145,6 +5146,12 @@ async def auto_tier_memories() -> dict:
     trust_score < 0.30) and the agent-comm rule below would demote again:
     about 3000 rows went up and down every 6 hours that way.
 
+    One hit is not use: on 2026-12-24 single search hits made 4,600 cold rows due for
+    tier 1, half of them of low quality, and those moves took the whole run.
+
+    Each rule gets an equal share of the time that is left, so one long rule cannot
+    starve the ones after it. Unused time passes on to the next rules.
+
     tier is part of a partial HNSW index, so each changed row is a new entry in
     every index of the table. Rows are therefore written in small transactions
     with time limits (see _set_tier).
@@ -5164,7 +5171,7 @@ async def auto_tier_memories() -> dict:
             "promoted_to_1",
             1,
             f"""tier = 3
-              AND (last_accessed_at > now() - interval '7 days' OR quality_score >= 0.8)
+              AND ((last_accessed_at > now() - interval '7 days' AND access_count >= 2) OR quality_score >= 0.8)
               {_TIER_PROMOTABLE} {keep_message_cold}""",
             (),
         ),
@@ -5208,8 +5215,10 @@ async def auto_tier_memories() -> dict:
 
     counts = {"agent_comm_cold": 0}
     left_over = 0
-    for name, tier, where, args in rules:
-        counts[name], rest = await _set_tier(pool, tier, where, *args, deadline=deadline)
+    for done, (name, tier, where, args) in enumerate(rules):
+        now = time.monotonic()
+        share = now + (deadline - now) / (len(rules) - done)
+        counts[name], rest = await _set_tier(pool, tier, where, *args, deadline=share)
         left_over += rest
     counts["left_over"] = left_over
     return counts

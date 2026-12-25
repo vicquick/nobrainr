@@ -205,6 +205,16 @@ async def test_tier_run_spends_no_writes_on_warm_rows(pool):
     assert tiers == {warm: 2, cold: 1} and counts["promoted_to_1"] == 1
 
 
+async def test_one_search_hit_does_not_lift_a_cold_memory(pool):
+    once, twice, good = [await _store(t, i) for i, t in enumerate(("einmal", "zweimal", "gut"))]
+    await pool.execute("UPDATE memories SET tier = 3, last_accessed_at = now(), access_count = 2, quality_score = 0.6")
+    await pool.execute("UPDATE memories SET access_count = 1 WHERE id = $1::uuid", once)
+    await pool.execute("UPDATE memories SET quality_score = 0.9, last_accessed_at = NULL, access_count = 0 WHERE id = $1::uuid", good)
+    await queries.auto_tier_memories()
+    tiers = {str(r["id"]): r["tier"] for r in await pool.fetch("SELECT id, tier FROM memories")}
+    assert tiers == {once: 3, twice: 1, good: 1}
+
+
 async def test_old_messages_wait_for_no_extraction(pool):
     note = await _store("Notiz", 1)
     await _store("Post", 2, category="agent-comm")
