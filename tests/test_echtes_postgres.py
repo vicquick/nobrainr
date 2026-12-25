@@ -235,3 +235,32 @@ async def test_pruning_keeps_what_waiting_memories_still_mention(pool):
             " VALUES ($1, $2, lower($1), $3::text::jsonb, now() - interval '9 days')", name, kind, extra)
     assert (await queries.prune_noise_entities(min_age_hours=72))["entities_pruned"] == 1
     assert {r["name"] for r in await pool.fetch("SELECT name FROM entities")} == {"setup.sh", "README", "Traefik"}
+
+
+async def test_reconciliation_stamps_an_executed_plan(pool, monkeypatch):
+    from nobrainr.jobs import verification
+
+    await pool.execute("TRUNCATE entities CASCADE")
+    old = await _store("Plan: Traefik umstellen", 1)
+    new = await _store("Traefik ist umgestellt", 2)
+    await pool.execute(
+        "UPDATE memories SET claim_kind = 'plan', tier = 1, created_at = now() - interval '60 days' WHERE id = $1::uuid", old,
+    )
+    for name in ("Traefik", "Coolify"):
+        entity = await pool.fetchval(
+            "INSERT INTO entities (name, canonical_name, entity_type) VALUES ($1, lower($1), 'technology') RETURNING id", name,
+        )
+        for memory in (old, new):
+            await pool.execute("INSERT INTO entity_memories (entity_id, memory_id) VALUES ($1, $2::uuid)", entity, memory)
+
+    async def verdict(**_):
+        return {"status": "executed_plan", "reason": "umgestellt"}
+
+    async def no_wait():
+        return None
+
+    monkeypatch.setattr(verification, "ollama_chat", verdict)
+    monkeypatch.setattr(verification, "_yield_to_live_requests", no_wait)
+    assert (await verification.reconciliation_sweep())["historicized"] == 1
+    row = await pool.fetchrow("SELECT claim_kind, metadata->>'reconcile_reason' AS reason FROM memories WHERE id = $1::uuid", old)
+    assert (row["claim_kind"], row["reason"]) == ("historical", "umgestellt")
