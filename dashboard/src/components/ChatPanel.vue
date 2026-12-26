@@ -159,7 +159,6 @@
             @change="onFileSelected"
           />
           <v-textarea
-            ref="textareaRef"
             v-model="input"
             placeholder="Ask about the knowledge base..."
             variant="outlined"
@@ -234,7 +233,6 @@ const input = ref('')
 const messagesContainer = ref<HTMLElement | null>(null)
 const expandedSources = ref(new Set<string>())
 const fileInput = ref<HTMLInputElement | null>(null)
-const textareaRef = ref<InstanceType<any> | null>(null)
 const pendingImages = ref<PendingImage[]>([])
 const imageError = ref('')
 const showImagePreview = ref(false)
