@@ -73,7 +73,7 @@ const route = useRoute()
 const conv = ref<any>(null)
 const loading = ref(true)
 
-const messages = computed(() => {
+const messages = computed<any[]>(() => {
   if (!conv.value?.messages) return []
   if (Array.isArray(conv.value.messages)) return conv.value.messages
   return []
