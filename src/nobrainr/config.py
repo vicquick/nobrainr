@@ -775,5 +775,9 @@ class Settings(BaseSettings):
     monitoring_smtp_to: str = ""  # comma-separated recipients
     monitoring_unhealthy_threshold: int = 3  # consecutive unhealthy checks before alerting
 
+    # Appended to the error when an artifact is rejected for foreign scripts or
+    # styles, e.g. the name of a local tool that inlines them. Empty = no hint.
+    artifact_publish_hint: str = ""
+
 
 settings = Settings()

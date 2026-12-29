@@ -9,6 +9,9 @@ Security invariants (verified with redteam-g):
   ``content_type == "text/html"`` AND ``Sec-Fetch-Dest == "iframe"``.
   Top-level document navigation and SVG/Markdown/code always render static
   (``script-src 'none'``).
+- HTML with foreign ``<script>``/``<link>`` sources is rejected on store: the CSP
+  blocks them anyway and the page would be unreadable. This is a usability
+  check, not a security boundary; the CSP stays the boundary.
 - Linked ``memories`` entries carry ONLY structured metadata (title, summary,
   tags, issue refs, file list) — NEVER raw HTML/JS/SVG body content — to
   prevent stored prompt injection into ``memory_search`` / ``deep_recall``.
@@ -26,8 +29,10 @@ import hashlib
 import json
 import logging
 import re
+from html.parser import HTMLParser
 from typing import Any
 
+from nobrainr.config import settings
 from nobrainr.db import queries
 from nobrainr.db.pool import get_pool
 from nobrainr.embeddings.ollama import embed_text
@@ -142,6 +147,83 @@ def validate_source(source: str) -> str:
     return source
 
 
+_FOREIGN_URL_RE = re.compile(r"\s*(?:https?:)?//", re.IGNORECASE)
+# Module loads inside inline scripts: from "https://…", import "https://…", import('https://…')
+_FOREIGN_IMPORT_RE = re.compile(
+    r"""\b(?:from|import)\s*\(?\s*(["'`])((?:https?:)?//[^"'`\s]+)\1""",
+    re.IGNORECASE,
+)
+# <link> relations that name a page but never load anything
+_PASSIVE_LINK_RELS = frozenset({"alternate", "author", "canonical", "help", "license", "me", "next", "prev"})
+
+
+class _ForeignSourceParser(HTMLParser):
+    """Collect script/link sources the viewer CSP would block (comments and text are ignored)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: list[str] = []
+        self._in_script = False
+        self._script: list[str] = []
+
+    def _add(self, tag: str, url: str) -> None:
+        entry = f"<{tag}> {url.strip()[:200]}"
+        if entry not in self.found:
+            self.found.append(entry)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(reversed(attrs))  # browsers keep the first of duplicate attributes
+        if tag == "script":
+            self._in_script = True
+            self._script = []
+            url = values.get("src") or ""
+        elif tag == "link":
+            rels = set((values.get("rel") or "").lower().split())
+            url = "" if rels and rels <= _PASSIVE_LINK_RELS else values.get("href") or ""
+        else:
+            return
+        if _FOREIGN_URL_RE.match(url):
+            self._add(tag, url)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self._script.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._flush_script()
+
+    def close(self) -> None:
+        super().close()
+        self._flush_script()
+
+    def _flush_script(self) -> None:
+        self._in_script = False
+        for match in _FOREIGN_IMPORT_RE.finditer("".join(self._script)):
+            self._add("script", f"import {match.group(2)}")
+        self._script = []
+
+
+def find_foreign_sources(html: str) -> list[str]:
+    """List foreign script/link sources in an HTML page, in document order."""
+    parser = _ForeignSourceParser()
+    parser.feed(html)
+    parser.close()
+    return parser.found
+
+
+def _reject_foreign_sources(html: str, where: str) -> None:
+    """The viewer CSP blocks foreign scripts and styles, so such a page would be unreadable."""
+    found = find_foreign_sources(html)
+    if not found:
+        return
+    more = f" (+{len(found) - 3} more)" if len(found) > 3 else ""
+    raise ValueError(
+        f"{where} loads foreign scripts or styles, which the artifact viewer blocks: "
+        f"{', '.join(found[:3])}{more}. Inline them into the page. {settings.artifact_publish_hint}".rstrip()
+    )
+
+
 def validate_payload(
     *,
     slug: str,
@@ -190,6 +272,12 @@ def validate_payload(
                     f"total artifact size exceeds max ({total_bytes} > {MAX_TOTAL_BYTES} UTF-8 bytes)"
                 )
             clean_files[key] = raw_val
+
+    if content_type == "text/html":
+        _reject_foreign_sources(content, "content")
+    for key, val in clean_files.items():
+        if key.lower().endswith((".html", ".htm")):
+            _reject_foreign_sources(val, f"files[{key!r}]")
 
     return slug, title, content, content_type, clean_files, source
 

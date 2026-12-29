@@ -13,6 +13,7 @@ All settings are configured via environment variables with the `NOBRAINR_` prefi
 | `NOBRAINR_HOST` | `0.0.0.0` | Server bind address |
 | `NOBRAINR_PORT` | `8420` | Server port |
 | `NOBRAINR_SOURCE_MACHINE` | *(empty)* | Machine name for scheduler/crawler-created memories. Set this to identify which machine produced a memory (e.g., `my-server`, `workstation`). Falls back to `unknown` if not set. |
+| `NOBRAINR_ARTIFACT_PUBLISH_HINT` | (empty) | Appended to the error when an artifact is rejected for foreign scripts or styles, e.g. the name of a local tool that inlines them |
 
 ## Security
 
