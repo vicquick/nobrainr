@@ -710,8 +710,8 @@ def test_api_store_answers_400_with_hint_for_foreign_script(monkeypatch):
 @pytest.mark.parametrize(
     "page",
     [
-        "<script>from" + " " * 20_000 + "</script>",
-        "<script>import(" + " " * 20_000 + "</script>",
+        "<script>from" + " " * 50_000 + "</script>",
+        "<script>import(" + " " * 50_000 + "</script>",
         "<script>" + "from " * 200_000 + "</script>",
         "".join(f"<link href=//{i}>" for i in range(20_000)),
     ],
