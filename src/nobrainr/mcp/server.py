@@ -3416,6 +3416,9 @@ async def artifact_store(
     in artifact_versions, and syncs a metadata-only summary memory (no raw HTML)
     so memory_search also discovers the artifact.
 
+    HTML must be self-contained: foreign script/link sources (CDN, web fonts) are
+    rejected because the viewer blocks them.
+
     Args:
         slug: URL-safe identifier (^[a-z0-9][a-z0-9_-]{0,127}$), e.g. "lage-dwg".
         title: Human-readable title.

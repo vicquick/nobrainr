@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import threading
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,6 +20,8 @@ from nobrainr.services.artifacts import (
     build_raw_headers,
     build_search_memory_text,
     compute_content_hash,
+    find_foreign_sources,
+    store_artifact,
     validate_payload,
 )
 from starlette.applications import Starlette
@@ -637,3 +641,97 @@ async def test_store_versioning_idempotency_and_memory_supersede():
             (("artifact_stored", {"slug": "umbau-test", "version": 1, "status": "created"}), {}),
             (("artifact_stored", {"slug": "umbau-test", "version": 2, "status": "updated"}), {}),
         ]
+
+
+# ──────────────────────────────────────────────
+# Foreign script/link sources are blocked by the viewer CSP -> reject on store
+# ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<script src="https://cdn.tailwindcss.com"></script>',
+        "<script src='http://example.org/a.js'></script>",
+        "<SCRIPT defer SRC=//cdn.example.org/a.js></SCRIPT>",
+        '<script\n  type="module"\n  src=" https://cdn.example.org/a.mjs "></script>',
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">',
+        '<link href="//cdn.example.org/a.css" rel=stylesheet />',
+        '<script type="module">import m from "https://esm.sh/mermaid@11"; m.run()</script>',
+        '<script type="module">import "https://cdn.example.org/a.mjs"</script>',
+        "<script>const m = await import('https://cdn.example.org/a.mjs')</script>",
+        '<script type="module">export * from "//cdn.example.org/a.mjs"</script>',
+    ],
+)
+def test_validate_payload_rejects_foreign_script_and_link_sources(html):
+    page = f"<!doctype html><html><head>{html}</head><body>Report</body></html>"
+    with pytest.raises(ValueError, match="foreign scripts or styles"):
+        validate_payload(slug="ok-slug", title="t", content=page)
+    # Same rule for HTML boards in a bundle; the message names the file.
+    with pytest.raises(ValueError, match="board.html"):
+        validate_payload(slug="ok-slug", title="t", content="<p>hi</p>", files={"board.html": page})
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<script>const u = 'https://example.org/x.js'; document.title = u</script>",
+        '<script src="data:text/javascript,1"></script>',
+        '<a href="https://example.org/a.js">Source</a>',
+        '<link rel="icon" href="data:image/svg+xml,x">',
+        '<link rel="canonical" href="https://example.org/report">',
+        '<!-- <script src="https://cdn.example.org/a.js"></script> -->',
+        "<pre>&lt;script src=&quot;https://cdn.example.org/a.js&quot;&gt;</pre>",
+        '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    ],
+)
+def test_validate_payload_accepts_self_contained_html(html):
+    page = f"<!doctype html><html><body>{html}</body></html>"
+    assert validate_payload(slug="ok-slug", title="t", content=page)[2] == page
+
+
+def test_foreign_source_check_only_applies_to_html():
+    tag = '<script src="https://cdn.example.org/a.js"></script>'
+    validate_payload(slug="ok-slug", title="t", content=tag, content_type="text/markdown")
+    validate_payload(slug="ok-slug", title="t", content="<p>hi</p>", files={"notes.md": tag})
+
+
+def test_api_store_answers_400_with_hint_for_foreign_script(monkeypatch):
+    monkeypatch.setattr("nobrainr.config.settings.artifact_publish_hint", "Use tools/publish.sh.")
+    resp = _make_client().post(
+        "/api/artifacts",
+        json={"slug": "ok-slug", "title": "t", "content": '<script src="https://cdn.example.org/a.js"></script>'},
+    )
+    assert resp.status_code == 400
+    assert "https://cdn.example.org/a.js" in resp.text
+    assert resp.json()["error"].endswith("Inline them into the page. Use tools/publish.sh.")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<script>from" + " " * 50_000 + "</script>",
+        "<script>import(" + " " * 50_000 + "</script>",
+        "<script>" + "from " * 200_000 + "</script>",
+        "".join(f"<link href=//{i}>" for i in range(20_000)),
+    ],
+    ids=["from-spaces", "import-spaces", "many-from", "many-links"],
+)
+def test_foreign_source_check_stays_linear(page):
+    start = time.process_time()
+    find_foreign_sources(page)
+    assert time.process_time() - start < 5
+
+
+@pytest.mark.asyncio
+async def test_store_validates_outside_the_event_loop():
+    seen = []
+
+    def fake_validate(**kwargs):
+        seen.append(threading.current_thread() is threading.main_thread())
+        raise ValueError("stop")
+
+    with patch("nobrainr.services.artifacts.validate_payload", new=fake_validate):
+        with pytest.raises(ValueError, match="stop"):
+            await store_artifact(slug="ok-slug", title="t", content="<p>hi</p>")
+    assert seen == [False]
