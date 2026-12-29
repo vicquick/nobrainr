@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import threading
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,6 +20,8 @@ from nobrainr.services.artifacts import (
     build_raw_headers,
     build_search_memory_text,
     compute_content_hash,
+    find_foreign_sources,
+    store_artifact,
     validate_payload,
 )
 from starlette.applications import Starlette
@@ -701,3 +705,33 @@ def test_api_store_answers_400_with_hint_for_foreign_script(monkeypatch):
     assert resp.status_code == 400
     assert "https://cdn.example.org/a.js" in resp.text
     assert resp.json()["error"].endswith("Inline them into the page. Use tools/publish.sh.")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<script>from" + " " * 20_000 + "</script>",
+        "<script>import(" + " " * 20_000 + "</script>",
+        "<script>" + "from " * 200_000 + "</script>",
+        "".join(f"<link href=//{i}>" for i in range(20_000)),
+    ],
+    ids=["from-spaces", "import-spaces", "many-from", "many-links"],
+)
+def test_foreign_source_check_stays_linear(page):
+    start = time.process_time()
+    find_foreign_sources(page)
+    assert time.process_time() - start < 5
+
+
+@pytest.mark.asyncio
+async def test_store_validates_outside_the_event_loop():
+    seen = []
+
+    def fake_validate(**kwargs):
+        seen.append(threading.current_thread() is threading.main_thread())
+        raise ValueError("stop")
+
+    with patch("nobrainr.services.artifacts.validate_payload", new=fake_validate):
+        with pytest.raises(ValueError, match="stop"):
+            await store_artifact(slug="ok-slug", title="t", content="<p>hi</p>")
+    assert seen == [False]

@@ -25,6 +25,7 @@ navigating away cannot access nobrainr cookies, storage, or APIs.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -148,9 +149,9 @@ def validate_source(source: str) -> str:
 
 
 _FOREIGN_URL_RE = re.compile(r"\s*(?:https?:)?//", re.IGNORECASE)
-# Module loads inside inline scripts: from "https://…", import "https://…", import('https://…')
+# Bounded whitespace keeps the search linear. Module loads inside inline scripts: from "https://…", import "https://…", import('https://…')
 _FOREIGN_IMPORT_RE = re.compile(
-    r"""\b(?:from|import)\s*\(?\s*(["'`])((?:https?:)?//[^"'`\s]+)\1""",
+    r"""\b(?:from|import)\s{0,20}\(?\s{0,20}(["'`])((?:https?:)?//[^"'`\s]+)\1""",
     re.IGNORECASE,
 )
 # <link> relations that name a page but never load anything
@@ -162,14 +163,12 @@ class _ForeignSourceParser(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.found: list[str] = []
+        self.found: dict[str, None] = {}  # ordered set
         self._in_script = False
         self._script: list[str] = []
 
     def _add(self, tag: str, url: str) -> None:
-        entry = f"<{tag}> {url.strip()[:200]}"
-        if entry not in self.found:
-            self.found.append(entry)
+        self.found[f"<{tag}> {url.strip()[:200]}"] = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(reversed(attrs))  # browsers keep the first of duplicate attributes
@@ -209,7 +208,7 @@ def find_foreign_sources(html: str) -> list[str]:
     parser = _ForeignSourceParser()
     parser.feed(html)
     parser.close()
-    return parser.found
+    return list(parser.found)
 
 
 def _reject_foreign_sources(html: str, where: str) -> None:
@@ -508,7 +507,9 @@ async def store_artifact(
     source_machine: str | None = None,
 ) -> dict[str, Any]:
     """Create or version-bump an artifact and sync its metadata-only summary memory."""
-    slug, title, content, content_type, clean_files, source = validate_payload(
+    # Parsing up to 5 MiB of HTML takes a while: keep the event loop free meanwhile.
+    slug, title, content, content_type, clean_files, source = await asyncio.to_thread(
+        validate_payload,
         slug=slug,
         title=title,
         content=content,
